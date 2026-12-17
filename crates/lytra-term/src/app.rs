@@ -830,6 +830,7 @@ impl App {
             Action::FontBigger => self.set_font_size(self.font_size + 1.0),
             Action::FontSmaller => self.set_font_size(self.font_size - 1.0),
             Action::FontReset => self.set_font_size(self.config.font.size),
+            Action::OpenSettings => crate::settings::open(),
         }
     }
 
@@ -1010,6 +1011,7 @@ impl App {
                     Some(ChromeHit::Minimize) => window.set_minimized(true),
                     Some(ChromeHit::Maximize) => window.set_maximized(!window.is_maximized()),
                     Some(ChromeHit::NewTab) => self.run_action(event_loop, Action::NewTab),
+                    Some(ChromeHit::Settings) => self.run_action(event_loop, Action::OpenSettings),
                     Some(ChromeHit::CloseTab(index)) => self.close_tab(event_loop, index),
                     _ => {}
                 }

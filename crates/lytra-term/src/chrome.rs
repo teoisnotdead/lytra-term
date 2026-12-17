@@ -17,6 +17,7 @@ const TAB_MIN_WIDTH: f32 = 90.0;
 const TAB_CLOSE_WIDTH: f32 = 28.0;
 const NEW_TAB_WIDTH: f32 = 36.0;
 const WINDOW_BUTTON_WIDTH: f32 = 46.0;
+const SETTINGS_WIDTH: f32 = 40.0;
 /// Empty strip kept free so the window can always be dragged.
 const MIN_DRAG_WIDTH: f32 = 48.0;
 const TITLE_FONT_SIZE: f32 = 12.5;
@@ -38,6 +39,7 @@ const ICON_CLOSE: Icon = Icon { glyph: '\u{E8BB}', fallback: '×' };
 const ICON_MINIMIZE: Icon = Icon { glyph: '\u{E921}', fallback: '–' };
 const ICON_MAXIMIZE: Icon = Icon { glyph: '\u{E922}', fallback: '□' };
 const ICON_RESTORE: Icon = Icon { glyph: '\u{E923}', fallback: '❐' };
+const ICON_SETTINGS: Icon = Icon { glyph: '\u{E713}', fallback: '⚙' };
 
 /// What is under the pointer in the title bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +47,8 @@ pub enum ChromeHit {
     Tab(usize),
     CloseTab(usize),
     NewTab,
+    /// The gear: opens the settings file.
+    Settings,
     Minimize,
     Maximize,
     Close,
@@ -79,6 +83,7 @@ pub struct Chrome {
     width: f32,
     tabs: Vec<TabRects>,
     new_tab: Rect,
+    settings: Rect,
     minimize: Rect,
     maximize: Rect,
     close: Rect,
@@ -93,10 +98,11 @@ impl Chrome {
         let close = Rect { x: width - button, y: 0.0, w: button, h: height };
         let maximize = Rect { x: close.x - button, ..close };
         let minimize = Rect { x: maximize.x - button, ..close };
+        let settings = Rect { x: minimize.x - s(SETTINGS_WIDTH), w: s(SETTINGS_WIDTH), ..close };
 
         // Tabs share what is left between the margin and the window buttons.
         let tabs_start = s(SIDE_MARGIN);
-        let available = (minimize.x - s(MIN_DRAG_WIDTH) - s(NEW_TAB_WIDTH) - tabs_start).max(0.0);
+        let available = (settings.x - s(MIN_DRAG_WIDTH) - s(NEW_TAB_WIDTH) - tabs_start).max(0.0);
         let tab_width = if tab_count == 0 {
             0.0
         } else {
@@ -120,7 +126,7 @@ impl Chrome {
             h: height,
         };
 
-        Self { scale, height, width, tabs, new_tab, minimize, maximize, close }
+        Self { scale, height, width, tabs, new_tab, settings, minimize, maximize, close }
     }
 
     pub fn height(&self) -> f32 {
@@ -136,6 +142,7 @@ impl Chrome {
             (self.maximize, ChromeHit::Maximize),
             (self.minimize, ChromeHit::Minimize),
             (self.new_tab, ChromeHit::NewTab),
+            (self.settings, ChromeHit::Settings),
         ];
         if let Some((_, hit)) = buttons.iter().find(|(rect, _)| rect.contains(x, y)) {
             return Some(*hit);
@@ -212,6 +219,17 @@ impl Chrome {
             p.rect(self.new_tab.x, 0.0, self.new_tab.w, self.height, theme.surface);
         }
         button_icon(p, self.new_tab, ICON_ADD, s(ICON_SIZE), theme.foreground);
+
+        // The gear: muted until the pointer is on it, so it does not
+        // compete with the window buttons.
+        let settings = self.settings;
+        let gear_color = if hover(ChromeHit::Settings) {
+            p.rect(settings.x, 0.0, settings.w, self.height, theme.surface);
+            theme.foreground
+        } else {
+            theme.muted
+        };
+        button_icon(p, settings, ICON_SETTINGS, s(ICON_SIZE + 1.0), gear_color);
 
         for (rect, hit, icon) in [
             (self.minimize, ChromeHit::Minimize, ICON_MINIMIZE),
@@ -408,6 +426,8 @@ mod tests {
         assert_eq!(c.hit(999.0, 10.0), Some(ChromeHit::Close));
         assert_eq!(c.hit(1000.0 - 46.0 - 1.0, 10.0), Some(ChromeHit::Maximize));
         assert_eq!(c.hit(1000.0 - 92.0 - 1.0, 10.0), Some(ChromeHit::Minimize));
+        assert_eq!(c.hit(1000.0 - 138.0 - 1.0, 10.0), Some(ChromeHit::Settings));
+        assert_eq!(c.hit(1000.0 - 178.0 - 1.0, 10.0), Some(ChromeHit::Caption));
     }
 
     #[test]

@@ -14,6 +14,7 @@ mod keymap;
 mod layout;
 mod menu;
 mod panes;
+mod settings;
 mod tabs;
 
 use anyhow::Context;

@@ -45,12 +45,13 @@ cargo run --release  # el ejecutable final, con LTO: ~1 min tras cada cambio
 | Clic derecho | Copiar selección, o pegar |
 | `Shift+RePág` / `Shift+AvPág` | Desplazar historial |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Agrandar / achicar / restablecer fuente |
+| `Ctrl+,` o el engranaje de la barra | Abrir los ajustes (`config.toml`; si no existe, se crea con todas las opciones comentadas) |
 | `↑` / `↓` (caja de entrada) | Abrir el historial (filtrado por lo escrito) y moverse; `Enter` lo pone en la línea |
 | `Tab` / `Shift+Tab` | Aceptar la sugerencia en gris; si no hay, completar la palabra. Con la lista abierta, siguiente / anterior |
 | `→` o `Fin` al final de la línea | Aceptar la sugerencia en gris (igual que `Tab`) |
 | `Esc` | Cerrar la lista; si no hay, borrar la línea |
 
-Configuración: ver [`docs/config.example.toml`](docs/config.example.toml).
+Configuración: el engranaje de la barra de título (o `Ctrl+,`) abre `config.toml`; ver también [`docs/config.example.toml`](docs/config.example.toml).
 Modo de dibujo: `[renderer] backend = "cpu" | "gpu"` (ver `docs/ARCHITECTURE.md` para las mediciones). Logs: `RUST_LOG=lytra_term=debug`.
 
 ## Desarrollo

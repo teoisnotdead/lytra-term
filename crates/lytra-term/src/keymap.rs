@@ -34,6 +34,8 @@ pub enum Action {
     FontBigger,
     FontSmaller,
     FontReset,
+    /// Opens the settings file.
+    OpenSettings,
 }
 
 /// App shortcut bound to a key press, if any.
@@ -77,6 +79,7 @@ pub fn shortcut(key: &Key, mods: ModifiersState) -> Option<Action> {
         ('=' | '+', true, _, false) => Some(Action::FontBigger),
         ('-', true, false, false) => Some(Action::FontSmaller),
         ('0', true, false, false) => Some(Action::FontReset),
+        (',', true, false, false) => Some(Action::OpenSettings),
         ('1'..='9', false, false, true) => Some(Action::SelectTab(ch as usize - '1' as usize)),
         _ => None,
     }

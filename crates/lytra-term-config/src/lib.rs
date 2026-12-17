@@ -246,7 +246,23 @@ impl Config {
         }
         Ok(())
     }
+
+    /// Writes a config file at `path` with every setting listed, commented
+    /// out, unless there is one already.
+    pub fn create_if_missing(path: &Path) -> std::io::Result<()> {
+        if path.exists() {
+            return Ok(());
+        }
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, CONFIG_TEMPLATE)
+    }
 }
+
+/// The config file written for those who have none: every setting, with
+/// what it does, commented out.
+const CONFIG_TEMPLATE: &str = include_str!("config.template.toml");
 
 fn parse_toml<T: serde::de::DeserializeOwned>(text: &str, path: &Path) -> Result<T, ConfigError> {
     toml::from_str(text).map_err(|source| {
@@ -328,6 +344,38 @@ mod tests {
         let text = include_str!("../../../docs/config.example.toml");
         let cfg = Config::from_toml(text, Path::new("config.example.toml")).expect("valid");
         assert_eq!(cfg.theme, Theme::default(), "example theme matches the defaults");
+    }
+
+    #[test]
+    fn config_template_gives_defaults_and_lists_every_section() {
+        // `key = value`, the key a lowercase word.
+        let is_setting = |line: &str| {
+            line.split_once(" = ").is_some_and(|(key, _)| {
+                !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+            })
+        };
+        let cfg = Config::from_toml(CONFIG_TEMPLATE, Path::new("config.toml")).expect("valid");
+        assert_eq!(cfg, Config::default());
+        for section in ["theme", "font", "window", "scrollback", "shell", "renderer"] {
+            assert!(CONFIG_TEMPLATE.contains(&format!("[{section}]")), "[{section}] is listed");
+        }
+        // Each commented line turned on must still be valid.
+        let all_on: String = CONFIG_TEMPLATE
+            .lines()
+            .map(|line| line.strip_prefix("# ").filter(|l| is_setting(l)).unwrap_or(line))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        Config::from_toml(&all_on, Path::new("config.toml")).expect("every setting is valid");
+    }
+
+    #[test]
+    fn create_if_missing_keeps_an_existing_file() {
+        let config = temp_config("create");
+        Config::create_if_missing(&config).expect("created");
+        assert_eq!(std::fs::read_to_string(&config).expect("read"), CONFIG_TEMPLATE);
+        write(&config, "[font]\nsize = 12\n");
+        Config::create_if_missing(&config).expect("kept");
+        assert_eq!(std::fs::read_to_string(&config).expect("read"), "[font]\nsize = 12\n");
     }
 
     #[test]
