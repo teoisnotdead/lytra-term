@@ -17,7 +17,8 @@ webview.
 - [x] Temas como archivos en `%APPDATA%\lytra-term\themes\` (`dark` y `lytra` incluidos): copia uno, cámbialo y elígelo con `[theme] preset = "nombre"`
 - [x] Paneles divididos: cada uno con su shell y su caja de entrada; clic o `Alt+flechas` para cambiar, arrastrar la línea para redimensionar
 - [ ] Búsqueda, reporte de ratón para apps TUI, IME
-- [ ] Explorador de archivos y búsqueda global en barra lateral
+- [x] Explorador de archivos en la barra lateral (botón arriba a la izquierda o `Ctrl+Shift+B`): sigue la carpeta del shell; doble clic en una carpeta hace `cd`, en un archivo escribe su ruta
+- [ ] Visor de archivos al elegirlos en el explorador (código con números de línea, Markdown formateado) y búsqueda global
 - [x] Bloques estilo Warp en PowerShell: cabecera con carpeta, rama git y duración; fondo rojo si falla
 - [x] La pestaña muestra la carpeta actual
 - [x] Caja de entrada abajo estilo Warp: chips de carpeta y rama git, Ctrl+C limpia
@@ -45,6 +46,7 @@ cargo run --release  # el ejecutable final, con LTO: ~1 min tras cada cambio
 | Clic derecho | Copiar selección, o pegar |
 | `Shift+RePág` / `Shift+AvPág` | Desplazar historial |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Agrandar / achicar / restablecer fuente |
+| `Ctrl+Shift+B` o el botón de arriba a la izquierda | Mostrar u ocultar el explorador de archivos |
 | `Ctrl+,` o el engranaje de la barra | Abrir los ajustes (`config.toml`; si no existe, se crea con todas las opciones comentadas) |
 | `↑` / `↓` (caja de entrada) | Abrir el historial (filtrado por lo escrito) y moverse; `Enter` lo pone en la línea |
 | `Tab` / `Shift+Tab` | Aceptar la sugerencia en gris; si no hay, completar la palabra. Con la lista abierta, siguiente / anterior |

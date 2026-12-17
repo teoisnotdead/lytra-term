@@ -15,6 +15,7 @@ mod layout;
 mod menu;
 mod panes;
 mod settings;
+mod sidebar;
 mod tabs;
 
 use anyhow::Context;

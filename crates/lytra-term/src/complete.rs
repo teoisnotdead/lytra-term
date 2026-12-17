@@ -166,7 +166,7 @@ fn unquote(word: &str) -> &str {
 }
 
 /// Single-quotes a path the shell would otherwise split or interpret.
-fn quote(path: &str) -> String {
+pub fn quote(path: &str) -> String {
     if path.contains([' ', '\'', '"', '$', '&', '(', ')', ';', '`', '{', '}', '@', ',']) {
         format!("'{}'", path.replace('\'', "''"))
     } else {

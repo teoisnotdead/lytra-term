@@ -1,6 +1,7 @@
 //! The application: owns the window, the renderer and the tabs (each a tree
 //! of panes), and routes window and session events between them.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -31,6 +32,7 @@ use crate::keymap::{self, Action, EditorKey};
 use crate::layout::{Frame, Layout};
 use crate::menu::{Menu, MenuKind};
 use crate::panes::{Axis, Divider, Geometry, PaneId, Panes};
+use crate::sidebar::{self, Sidebar};
 use crate::tabs::Tabs;
 
 const APP_NAME: &str = "Lytra Term";
@@ -208,6 +210,13 @@ pub struct App {
     programs: Programs,
     /// Commands run from the input box, shared by all tabs.
     history: History,
+    /// The file explorer on the left.
+    sidebar: Sidebar,
+    /// Last click on a sidebar row, to tell double clicks.
+    sidebar_click: Option<(usize, Instant)>,
+    /// The focused shell waited for a command in the last frame; when it
+    /// starts waiting again, a command ran and the files may have changed.
+    sidebar_saw_prompt: bool,
     /// Blinking of the input box cursor.
     blink: Blink,
     /// Whether the last frame drew the input box cursor.
@@ -239,6 +248,9 @@ impl App {
             clipboard: None,
             programs: Programs::default(),
             history: History::load(),
+            sidebar: Sidebar::default(),
+            sidebar_click: None,
+            sidebar_saw_prompt: false,
             blink: Blink::new(Instant::now()),
             cursor_shown: true,
             focused: true,
@@ -357,7 +369,15 @@ impl App {
             overscan: if with_box { input_box::OVERSCAN } else { 0 },
         };
         let top = chrome.height();
-        let content = Rect::new(0.0, top, size.width as f32, (size.height as f32 - top).max(0.0));
+        // The sidebar, when open, takes the left side: see `sidebar_area`.
+        let left = if self.sidebar.open { (sidebar::WIDTH * scale as f32).round() } else { 0.0 };
+        let left = left.min(size.width as f32 / 2.0);
+        let content = Rect::new(
+            left,
+            top,
+            (size.width as f32 - left).max(0.0),
+            (size.height as f32 - top).max(0.0),
+        );
         (chrome, content, frame)
     }
 
@@ -624,7 +644,11 @@ impl App {
 
         let theme = &self.config.theme;
         let chrome = &ui.chrome;
-        let state = ChromeState { hover: self.mouse.hover, maximized: ui.window.is_maximized() };
+        let state = ChromeState {
+            hover: self.mouse.hover,
+            maximized: ui.window.is_maximized(),
+            sidebar_open: self.sidebar.open,
+        };
         let scale = ui.window.scale_factor() as f32;
         // Take a snapshot of every pane of the active tab.
         if let Some(tab) = self.tabs.active_mut() {
@@ -688,8 +712,14 @@ impl App {
 
         let config_error = self.config_error.as_deref();
         let content = ui.content;
+        let sidebar = &self.sidebar;
+        let sidebar_area = (sidebar.open && content.x > 0.0)
+            .then(|| Rect::new(0.0, content.y, content.x, content.h));
         ui.renderer.render(theme.background, |p: &mut Painter<'_>| {
             chrome.paint(p, theme, &views, state);
+            if let Some(area) = sidebar_area {
+                sidebar.paint(p, theme, area, scale);
+            }
             for frame in &panes {
                 if frame.focused {
                     for divider in &dividers {
@@ -707,6 +737,10 @@ impl App {
             }
         });
         log::debug!("frame in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
+        // After the frame: the views now say where each shell is.
+        if self.sync_sidebar() {
+            self.request_redraw();
+        }
     }
 
     /// The tab and pane that run session `id`.
@@ -831,6 +865,7 @@ impl App {
             Action::FontSmaller => self.set_font_size(self.font_size - 1.0),
             Action::FontReset => self.set_font_size(self.config.font.size),
             Action::OpenSettings => crate::settings::open(),
+            Action::ToggleSidebar => self.toggle_sidebar(),
         }
     }
 
@@ -886,6 +921,119 @@ impl App {
             self.reload_font();
         } else if self.config.window.padding != old.window.padding {
             self.relayout();
+        }
+    }
+
+    /// Where the sidebar is, when it is open: left of the panes.
+    fn sidebar_area(&self) -> Option<Rect> {
+        let ui = self.ui.as_ref()?;
+        let content = ui.content;
+        (self.sidebar.open && content.x > 0.0)
+            .then(|| Rect::new(0.0, content.y, content.x, content.h))
+    }
+
+    fn toggle_sidebar(&mut self) {
+        self.sidebar.open = !self.sidebar.open;
+        self.sidebar_click = None;
+        if self.sidebar.open {
+            if let Some(root) = self.focused_folder() {
+                self.sidebar.set_root(root);
+            }
+            // Files may have changed while it was closed.
+            self.sidebar.refresh();
+        }
+        self.relayout();
+    }
+
+    /// The folder of the focused shell: from its prompt when the shell
+    /// integration reports it, else where new shells start.
+    fn focused_folder(&self) -> Option<PathBuf> {
+        let from_prompt = self.focused_pane().and_then(|pane| {
+            let prompt = pane.view.prompt.as_ref().or(pane.view.last_prompt.as_ref())?;
+            complete::expand_home(&prompt.path)
+        });
+        from_prompt
+            .or_else(|| self.config.shell.working_directory.clone())
+            .or_else(|| std::env::current_dir().ok())
+    }
+
+    /// Keeps the sidebar on the focused shell's folder, and reads the files
+    /// again each time a command finishes. Called once per frame.
+    fn sync_sidebar(&mut self) -> bool {
+        if !self.sidebar.open {
+            return false;
+        }
+        let at_prompt = self.focused_pane().is_some_and(|pane| pane.view.prompt.is_some());
+        let changed = self.focused_folder().is_some_and(|root| self.sidebar.set_root(root));
+        let finished = at_prompt && !self.sidebar_saw_prompt && !changed;
+        if finished {
+            self.sidebar.refresh();
+        }
+        self.sidebar_saw_prompt = at_prompt;
+        changed || finished
+    }
+
+    /// A click on row `index` of the sidebar. A second one soon after is a
+    /// double click: `cd` into a folder, or the path of a file into the
+    /// command line.
+    fn on_sidebar_click(&mut self, index: usize) {
+        let now = Instant::now();
+        let double =
+            self.sidebar_click.is_some_and(|(last, at)| last == index && now - at < DOUBLE_CLICK);
+        self.sidebar_click = if double { None } else { Some((index, now)) };
+        let Some(row) = self.sidebar.rows().get(index).cloned() else { return };
+        if !double {
+            self.sidebar.click(index);
+            self.request_redraw();
+            return;
+        }
+        if row.is_dir {
+            // The first click opened or closed it: undo that.
+            self.sidebar.click(index);
+            let path = self.sidebar_relative(&row.path);
+            self.type_command(&format!("cd {}", complete::quote(&path)));
+        } else {
+            let path = self.sidebar_relative(&row.path);
+            self.type_text(&format!("{} ", complete::quote(&path)));
+        }
+        self.request_redraw();
+    }
+
+    /// `path` from the sidebar's folder when it is inside it (shorter to
+    /// read in a command), else as it is.
+    fn sidebar_relative(&self, path: &Path) -> String {
+        let relative = self.sidebar.root().and_then(|root| path.strip_prefix(root).ok());
+        match relative {
+            Some(rel) if !rel.as_os_str().is_empty() => rel.display().to_string(),
+            Some(_) => ".".to_owned(),
+            None => path.display().to_string(),
+        }
+    }
+
+    /// Runs `command` in the focused shell, as if typed and Enter pressed.
+    /// Does nothing while a program runs in a shell with the input box.
+    fn type_command(&mut self, command: &str) {
+        if self.focused_pane().is_some_and(|pane| pane.layout.input.is_some()) {
+            if !self.at_prompt() {
+                return;
+            }
+            if let Some(tab) = self.tabs.active_mut() {
+                let pane = tab.panes.focused_mut();
+                pane.menu = None;
+                pane.editor.set_text(command);
+            }
+            self.on_editor_key(EditorKey::Submit);
+        } else if let Some(session) = self.active_session() {
+            session.write_user_input(format!("{command}\r").into_bytes());
+        }
+    }
+
+    /// Types `text` where the keyboard would: the input box or the shell.
+    fn type_text(&mut self, text: &str) {
+        if self.at_prompt() {
+            self.on_editor_key(EditorKey::Insert(text.to_owned()));
+        } else if let Some(session) = self.active_session() {
+            session.write_user_input(encode_paste(text, session.input_mode()));
         }
     }
 
@@ -967,6 +1115,15 @@ impl App {
                     Some(ChromeHit::Tab(index)) => self.select_tab(index),
                     Some(_) => {} // Buttons act on release.
                     None => {
+                        if let Some(area) = self.sidebar_area()
+                            && area.contains(x, y)
+                        {
+                            let scale = window.scale_factor() as f32;
+                            if let Some(row) = self.sidebar.row_at(area, scale, x, y) {
+                                self.on_sidebar_click(row);
+                            }
+                            return;
+                        }
                         if let Some(id) = self.pane_close_at(x, y) {
                             self.mouse.pane_close_pressed = Some(id);
                             return;
@@ -1012,6 +1169,7 @@ impl App {
                     Some(ChromeHit::Maximize) => window.set_maximized(!window.is_maximized()),
                     Some(ChromeHit::NewTab) => self.run_action(event_loop, Action::NewTab),
                     Some(ChromeHit::Settings) => self.run_action(event_loop, Action::OpenSettings),
+                    Some(ChromeHit::Sidebar) => self.run_action(event_loop, Action::ToggleSidebar),
                     Some(ChromeHit::CloseTab(index)) => self.close_tab(event_loop, index),
                     _ => {}
                 }
@@ -1079,6 +1237,13 @@ impl App {
             self.mouse.hover = hover;
             self.request_redraw();
         }
+        let sidebar_row = self
+            .sidebar_area()
+            .and_then(|area| self.sidebar.row_at(area, scale, x, y))
+            .filter(|_| resize.is_none());
+        if self.sidebar.set_hover(sidebar_row) {
+            self.request_redraw();
+        }
         let close_hover = self.pane_close_at(x, y);
         if close_hover != self.mouse.pane_close_hover {
             self.mouse.pane_close_hover = close_hover;
@@ -1108,8 +1273,16 @@ impl App {
             return;
         }
 
-        // The pane under the pointer scrolls, focused or not.
         let (x, y) = (self.mouse.position.x as f32, self.mouse.position.y as f32);
+        if let Some(area) = self.sidebar_area()
+            && area.contains(x, y)
+        {
+            let scale = ui.window.scale_factor() as f32;
+            self.sidebar.scroll(whole, area, scale);
+            self.request_redraw();
+            return;
+        }
+        // The pane under the pointer scrolls, focused or not.
         let under = self.geometry().and_then(|g| g.pane_at(x, y));
         let Some(tab) = self.tabs.active() else { return };
         let pane = under.and_then(|id| tab.panes.get(id)).unwrap_or_else(|| tab.panes.focused());

@@ -36,6 +36,8 @@ pub enum Action {
     FontReset,
     /// Opens the settings file.
     OpenSettings,
+    /// Shows or hides the file explorer.
+    ToggleSidebar,
 }
 
 /// App shortcut bound to a key press, if any.
@@ -80,6 +82,7 @@ pub fn shortcut(key: &Key, mods: ModifiersState) -> Option<Action> {
         ('-', true, false, false) => Some(Action::FontSmaller),
         ('0', true, false, false) => Some(Action::FontReset),
         (',', true, false, false) => Some(Action::OpenSettings),
+        ('b', true, true, false) => Some(Action::ToggleSidebar),
         ('1'..='9', false, false, true) => Some(Action::SelectTab(ch as usize - '1' as usize)),
         _ => None,
     }

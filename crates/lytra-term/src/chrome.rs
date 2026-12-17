@@ -11,13 +11,13 @@ use winit::window::ResizeDirection;
 
 /// Sizes in logical pixels (multiplied by the display scale).
 const TITLE_HEIGHT: f32 = 40.0;
-const SIDE_MARGIN: f32 = 8.0;
 const TAB_MAX_WIDTH: f32 = 200.0;
 const TAB_MIN_WIDTH: f32 = 90.0;
 const TAB_CLOSE_WIDTH: f32 = 28.0;
 const NEW_TAB_WIDTH: f32 = 36.0;
 const WINDOW_BUTTON_WIDTH: f32 = 46.0;
 const SETTINGS_WIDTH: f32 = 40.0;
+const SIDEBAR_BUTTON_WIDTH: f32 = 44.0;
 /// Empty strip kept free so the window can always be dragged.
 const MIN_DRAG_WIDTH: f32 = 48.0;
 const TITLE_FONT_SIZE: f32 = 12.5;
@@ -29,9 +29,9 @@ pub const RESIZE_BORDER: f32 = 6.0;
 /// An icon: its code point in Segoe Fluent Icons / MDL2 Assets, and a text
 /// character drawn instead where that font is missing (Linux, macOS).
 #[derive(Debug, Clone, Copy)]
-struct Icon {
-    glyph: char,
-    fallback: char,
+pub struct Icon {
+    pub glyph: char,
+    pub fallback: char,
 }
 
 const ICON_ADD: Icon = Icon { glyph: '\u{E710}', fallback: '+' };
@@ -40,6 +40,7 @@ const ICON_MINIMIZE: Icon = Icon { glyph: '\u{E921}', fallback: '–' };
 const ICON_MAXIMIZE: Icon = Icon { glyph: '\u{E922}', fallback: '□' };
 const ICON_RESTORE: Icon = Icon { glyph: '\u{E923}', fallback: '❐' };
 const ICON_SETTINGS: Icon = Icon { glyph: '\u{E713}', fallback: '⚙' };
+const ICON_SIDEBAR: Icon = Icon { glyph: '\u{E8A0}', fallback: '☰' };
 
 /// What is under the pointer in the title bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +48,8 @@ pub enum ChromeHit {
     Tab(usize),
     CloseTab(usize),
     NewTab,
+    /// Shows or hides the file explorer on the left.
+    Sidebar,
     /// The gear: opens the settings file.
     Settings,
     Minimize,
@@ -74,6 +77,7 @@ pub struct TabView<'a> {
 pub struct ChromeState {
     pub hover: Option<ChromeHit>,
     pub maximized: bool,
+    pub sidebar_open: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -82,6 +86,7 @@ pub struct Chrome {
     height: f32,
     width: f32,
     tabs: Vec<TabRects>,
+    sidebar: Rect,
     new_tab: Rect,
     settings: Rect,
     minimize: Rect,
@@ -101,7 +106,8 @@ impl Chrome {
         let settings = Rect { x: minimize.x - s(SETTINGS_WIDTH), w: s(SETTINGS_WIDTH), ..close };
 
         // Tabs share what is left between the margin and the window buttons.
-        let tabs_start = s(SIDE_MARGIN);
+        let sidebar = Rect { x: 0.0, y: 0.0, w: s(SIDEBAR_BUTTON_WIDTH), h: height };
+        let tabs_start = sidebar.w;
         let available = (settings.x - s(MIN_DRAG_WIDTH) - s(NEW_TAB_WIDTH) - tabs_start).max(0.0);
         let tab_width = if tab_count == 0 {
             0.0
@@ -126,7 +132,7 @@ impl Chrome {
             h: height,
         };
 
-        Self { scale, height, width, tabs, new_tab, settings, minimize, maximize, close }
+        Self { scale, height, width, tabs, sidebar, new_tab, settings, minimize, maximize, close }
     }
 
     pub fn height(&self) -> f32 {
@@ -143,6 +149,7 @@ impl Chrome {
             (self.minimize, ChromeHit::Minimize),
             (self.new_tab, ChromeHit::NewTab),
             (self.settings, ChromeHit::Settings),
+            (self.sidebar, ChromeHit::Sidebar),
         ];
         if let Some((_, hit)) = buttons.iter().find(|(rect, _)| rect.contains(x, y)) {
             return Some(*hit);
@@ -215,6 +222,17 @@ impl Chrome {
         }
 
         let hover = |hit: ChromeHit| state.hover == Some(hit);
+        let sidebar = self.sidebar;
+        if hover(ChromeHit::Sidebar) {
+            p.rect(sidebar.x, 0.0, sidebar.w, self.height, theme.surface);
+        }
+        let sidebar_color = if state.sidebar_open || hover(ChromeHit::Sidebar) {
+            theme.foreground
+        } else {
+            theme.muted
+        };
+        button_icon(p, sidebar, ICON_SIDEBAR, s(ICON_SIZE + 2.0), sidebar_color);
+
         if hover(ChromeHit::NewTab) {
             p.rect(self.new_tab.x, 0.0, self.new_tab.w, self.height, theme.surface);
         }
@@ -347,7 +365,7 @@ pub fn terminal_badge(p: &mut Painter<'_>, rect: Rect, color: Rgb, ink: Rgb) {
 }
 
 /// Draws `icon` centered in `rect`.
-fn button_icon(p: &mut Painter<'_>, rect: Rect, icon: Icon, size: f32, color: Rgb) {
+pub fn button_icon(p: &mut Painter<'_>, rect: Rect, icon: Icon, size: f32, color: Rgb) {
     if p.has_icons() {
         p.icon(rect, icon.glyph, size, color);
         return;
@@ -433,10 +451,11 @@ mod tests {
     #[test]
     fn tabs_then_new_tab_then_caption() {
         let c = Chrome::layout(1000.0, 1.0, 2);
-        assert_eq!(c.hit(10.0, 10.0), Some(ChromeHit::Tab(0)));
-        assert_eq!(c.hit(8.0 + 200.0 - 5.0, 10.0), Some(ChromeHit::CloseTab(0)));
-        assert_eq!(c.hit(8.0 + 210.0, 10.0), Some(ChromeHit::Tab(1)));
-        assert_eq!(c.hit(8.0 + 400.0 + 5.0, 10.0), Some(ChromeHit::NewTab));
+        assert_eq!(c.hit(10.0, 10.0), Some(ChromeHit::Sidebar));
+        assert_eq!(c.hit(50.0, 10.0), Some(ChromeHit::Tab(0)));
+        assert_eq!(c.hit(44.0 + 200.0 - 5.0, 10.0), Some(ChromeHit::CloseTab(0)));
+        assert_eq!(c.hit(44.0 + 210.0, 10.0), Some(ChromeHit::Tab(1)));
+        assert_eq!(c.hit(44.0 + 400.0 + 5.0, 10.0), Some(ChromeHit::NewTab));
         assert_eq!(c.hit(600.0, 10.0), Some(ChromeHit::Caption));
         assert_eq!(c.hit(600.0, 50.0), None, "below the title bar");
     }
