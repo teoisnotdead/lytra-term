@@ -1,11 +1,11 @@
 # Copia este archivo a:
-#   Windows: %APPDATA%\brisa\config.toml
-#   Linux:   ~/.config/brisa/config.toml
-#   macOS:   ~/Library/Application Support/brisa/config.toml
+#   Windows: %APPDATA%\lytra-term\config.toml
+#   Linux:   ~/.config/lytra-term/config.toml
+#   macOS:   ~/Library/Application Support/lytra-term/config.toml
 # Todas las claves son opcionales.
 
 [font]
-family = "Hack"                 # incluida en brisa, como en Warp; o "Cascadia Mono", "Consolas"...
+family = "Hack"                 # incluida en Lytra Term, como en Warp; o "Cascadia Mono", "Consolas"...
 size = 9.75                     # en puntos: 9.75 pt = 13 px, el tamaño de Warp
 
 [shell]

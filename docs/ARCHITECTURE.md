@@ -1,32 +1,33 @@
 # Arquitectura
 
-brisa es un workspace de Cargo con crates pequeños y con una sola responsabilidad cada uno.
+Lytra Term es un workspace de Cargo con crates pequeños y con una sola responsabilidad cada uno.
 Las dependencias van **siempre hacia abajo**: ningún crate conoce a los que están por encima.
 
 ```
-                 ┌──────────────┐
-                 │  brisa-app   │  ventana (winit), teclado/ratón, pestañas, layout
-                 └──────┬───────┘
-          ┌─────────────┼───────────────┐
-          ▼             ▼               ▼
- ┌────────────────┐ ┌──────────────┐ ┌──────────────┐
- │ brisa-terminal │ │ brisa-render │ │ brisa-config │
- │ PTY + VT       │ │ GPU (wgpu)   │ │ TOML, temas  │
- └───────┬────────┘ └──────┬───────┘ └──────┬───────┘
-         └─────────────────┼────────────────┘
-                           ▼
-                   ┌──────────────┐
-                   │  brisa-core  │  tipos compartidos (Rgb, ScreenSnapshot, ...)
-                   └──────────────┘
+                     ┌─────────────────┐
+                     │   lytra-term    │  ventana (winit), teclado/ratón, pestañas, layout
+                     └────────┬────────┘
+           ┌──────────────────┼────────────────────┐
+           ▼                  ▼                    ▼
+ ┌─────────────────────┐ ┌───────────────────┐ ┌───────────────────┐
+ │ lytra-term-terminal │ │ lytra-term-render │ │ lytra-term-config │
+ │ PTY + VT            │ │ CPU o GPU (wgpu)  │ │ TOML, temas       │
+ └──────────┬──────────┘ └─────────┬─────────┘ └─────────┬─────────┘
+            └──────────────────────┼─────────────────────┘
+                                   ▼
+                         ┌─────────────────┐
+                         │ lytra-term-core │  tipos compartidos (Rgb, ScreenSnapshot, ...)
+                         └─────────────────┘
 ```
+
 
 | Crate | Responsabilidad | No sabe nada de |
 |---|---|---|
-| `brisa-core` | Tipos de dominio: colores, tamaños, `ScreenSnapshot` (la "foto" de una grilla). | Todo lo demás. |
-| `brisa-config` | Leer `config.toml`, valores por defecto, temas. | Ventanas, GPU, shells. |
-| `brisa-terminal` | Lanzar el shell (ConPTY / PTY Unix), emular VT, codificar teclas, selección. | Ventanas y GPU. |
-| `brisa-render` | Dibujar texto, iconos, rectángulos y grillas (CPU o GPU); fuentes y caché de glifos. | Qué es una terminal; winit. |
-| `brisa-app` | Orquestar: ventana, barra de título propia, eventos, atajos, pestañas, layout, portapapeles. | Detalles de VT o del dibujo. |
+| `lytra-term-core` | Tipos de dominio: colores, tamaños, `ScreenSnapshot` (la "foto" de una grilla). | Todo lo demás. |
+| `lytra-term-config` | Leer `config.toml`, valores por defecto, temas. | Ventanas, GPU, shells. |
+| `lytra-term-terminal` | Lanzar el shell (ConPTY / PTY Unix), emular VT, codificar teclas, selección. | Ventanas y GPU. |
+| `lytra-term-render` | Dibujar texto, iconos, rectángulos y grillas (CPU o GPU); fuentes y caché de glifos. | Qué es una terminal; winit. |
+| `lytra-term` | Orquestar: ventana, barra de título propia, eventos, atajos, pestañas, layout, portapapeles. | Detalles de VT o del dibujo. |
 
 ## Decisiones clave
 
@@ -37,7 +38,7 @@ Las dependencias van **siempre hacia abajo**: ningún crate conoce a los que est
 2. **Puertos y adaptadores.** Las sesiones avisan a la UI mediante el trait `SessionObserver`; la app lo
    implementa con un `EventLoopProxy` de winit. La terminal no depende de winit.
 3. **Emulación VT delegada a `alacritty_terminal`**, envuelta detrás de `Session`. Es un parser probado en
-   producción; nadie fuera de `brisa-terminal` lo importa, así que se puede reemplazar.
+   producción; nadie fuera de `lytra-term-terminal` lo importa, así que se puede reemplazar.
 4. **Una lista plana de primitivas por frame.** Todo (fondos, cursor, glifos, iconos) es un `DrawCmd`; en GPU
    eso es un solo draw call instanciado, en CPU un recorrido lineal.
 5. **Cero CPU en reposo.** `ControlFlow::Wait`: solo se redibuja cuando llega salida del shell o hay
@@ -63,7 +64,7 @@ shell ─▶ ConPTY ─▶ hilo lector (alacritty EventLoop) ─▶ Term (grilla
 
 ## Renderer: CPU por defecto, GPU opcional
 
-`brisa-render` tiene dos backends detrás de la misma API (`Painter`): el `Painter` hace el layout de texto y
+`lytra-term-render` tiene dos backends detrás de la misma API (`Painter`): el `Painter` hace el layout de texto y
 cachea los glifos una sola vez, y cada backend solo rasteriza una lista de `DrawCmd`.
 
 Medido en esta PC (release, 1 pestaña, "Memoria" del Administrador de tareas):
@@ -90,10 +91,10 @@ Conclusiones:
 
 ## Cómo añadir cosas
 
-- **Una pieza de UI nueva** (bloques, explorador, paleta de comandos): un módulo en `brisa-app` con su layout
+- **Una pieza de UI nueva** (bloques, explorador, paleta de comandos): un módulo en `lytra-term` con su layout
   y *hit testing* puros (testeados) y un `paint(&mut Painter)`, como `chrome.rs`.
 - **Un backend de dibujo nuevo** (p. ej. Direct2D): implementar `draw(clear, cmds, cache)` junto a
   `cpu.rs`/`gpu.rs` y añadirlo al `enum Backend` de `renderer.rs`.
 - **Un rasterizador de fuentes nativo** (DirectWrite, Core Text): se enchufa detrás de `FontSystem` en
-  `brisa-render/src/font.rs`.
-- **Atajos configurables:** reemplazar la tabla de `keymap::shortcut` por una cargada de `brisa-config`.
+  `lytra-term-render/src/font.rs`.
+- **Atajos configurables:** reemplazar la tabla de `keymap::shortcut` por una cargada de `lytra-term-config`.

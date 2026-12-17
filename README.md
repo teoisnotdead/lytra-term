@@ -1,7 +1,7 @@
-# brisa
+# Lytra Term
 
 Terminal rápida y muy ligera (~10 MB de memoria) con ideas de Warp. Escrita 100 % en Rust, sin Electron ni
-webview. *(brisa es un nombre provisional.)*
+webview.
 
 ## Estado: F1 en curso
 
@@ -21,7 +21,7 @@ webview. *(brisa es un nombre provisional.)*
 - [x] La pestaña muestra la carpeta actual
 - [x] Caja de entrada abajo estilo Warp: chips de carpeta y rama git, Ctrl+C limpia
 - [x] Coloreado de la línea: programa en verde, subcomando en azul
-- [x] Panel de historial (↑) estilo Warp: título, hace cuánto se ejecutó cada comando y guía de teclas; compartido entre pestañas e incluye el historial de PowerShell (PSReadLine). Las horas se guardan en `%APPDATA%\brisa\history.tsv`
+- [x] Panel de historial (↑) estilo Warp: título, hace cuánto se ejecutó cada comando y guía de teclas; compartido entre pestañas e incluye el historial de PowerShell (PSReadLine). Las horas se guardan en `%APPDATA%\lytra-term\history.tsv`
 - [x] Autocompletado con Tab (programas, archivos y carpetas) y sugerencia en gris del historial (Tab o → la acepta)
 
 ## Uso
@@ -50,7 +50,7 @@ cargo run --release  # el ejecutable final, con LTO: ~1 min tras cada cambio
 | `Esc` | Cerrar la lista; si no hay, borrar la línea |
 
 Configuración: ver [`docs/config.example.toml`](docs/config.example.toml).
-Modo de dibujo: `[renderer] backend = "cpu" | "gpu"` (ver `docs/ARCHITECTURE.md` para las mediciones). Logs: `RUST_LOG=brisa=debug`.
+Modo de dibujo: `[renderer] backend = "cpu" | "gpu"` (ver `docs/ARCHITECTURE.md` para las mediciones). Logs: `RUST_LOG=lytra_term=debug`.
 
 ## Desarrollo
 

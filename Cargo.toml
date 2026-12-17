@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-default-members = ["crates/brisa-app"]
+default-members = ["crates/lytra-term"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,10 +11,10 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 # Internal crates
-brisa-core = { path = "crates/brisa-core" }
-brisa-config = { path = "crates/brisa-config" }
-brisa-terminal = { path = "crates/brisa-terminal" }
-brisa-render = { path = "crates/brisa-render" }
+lytra-term-core = { path = "crates/lytra-term-core" }
+lytra-term-config = { path = "crates/lytra-term-config" }
+lytra-term-terminal = { path = "crates/lytra-term-terminal" }
+lytra-term-render = { path = "crates/lytra-term-render" }
 
 # External crates
 ab_glyph = "0.2"
