@@ -35,7 +35,7 @@ pub struct Icon {
 }
 
 const ICON_ADD: Icon = Icon { glyph: '\u{E710}', fallback: '+' };
-const ICON_CLOSE: Icon = Icon { glyph: '\u{E8BB}', fallback: '×' };
+pub const ICON_CLOSE: Icon = Icon { glyph: '\u{E8BB}', fallback: '×' };
 const ICON_MINIMIZE: Icon = Icon { glyph: '\u{E921}', fallback: '–' };
 const ICON_MAXIMIZE: Icon = Icon { glyph: '\u{E922}', fallback: '□' };
 const ICON_RESTORE: Icon = Icon { glyph: '\u{E923}', fallback: '❐' };
@@ -401,11 +401,17 @@ pub fn resize_direction(
     }
 }
 
-/// A notice floating at the top right of `area` saying why the settings
-/// could not be used: a bold title and `detail`, clipped to fit.
-pub fn paint_notice(p: &mut Painter<'_>, theme: &Theme, area: Rect, scale: f32, detail: &str) {
+/// A notice floating at the top right of `area`: a bold `title`, such as
+/// why the settings could not be used, and `detail`, clipped to fit.
+pub fn paint_notice(
+    p: &mut Painter<'_>,
+    theme: &Theme,
+    area: Rect,
+    scale: f32,
+    title: &str,
+    detail: &str,
+) {
     let s = |v: f32| (v * scale).round();
-    let title = "Settings not applied";
     let title_style =
         TextStyle { font: FontKind::UiBold, size: s(TITLE_FONT_SIZE), color: theme.foreground };
     let detail_style = TextStyle { font: FontKind::Ui, color: theme.muted, ..title_style };

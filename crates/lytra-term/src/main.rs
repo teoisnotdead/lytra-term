@@ -4,9 +4,12 @@
 mod app;
 mod blink;
 mod blocks;
+mod buffer;
 mod chrome;
 mod complete;
+mod dialog;
 mod editor;
+mod files;
 mod highlight;
 mod history;
 mod input_box;

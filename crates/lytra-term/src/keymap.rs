@@ -1,7 +1,9 @@
 //! Keyboard: app shortcuts and translation of winit key events into the
 //! terminal layer's key types.
 
+use crate::buffer::Motion;
 use crate::editor::Edit;
+use crate::files::DocKey;
 use crate::panes::Direction;
 use lytra_term_terminal::{
     InputMode, Key as TermKey, Modifiers, NamedKey as TermNamedKey, encode_key,
@@ -205,9 +207,75 @@ fn named_key(key: NamedKey) -> Option<TermNamedKey> {
     Some(key)
 }
 
+/// What a key press does in the file panel, when it has the keyboard.
+/// `None`: not the panel's key (app shortcuts may still take it).
+pub fn doc_key(key: &Key, text: Option<&str>, mods: ModifiersState) -> Option<DocKey> {
+    let (ctrl, shift, alt) = (mods.control_key(), mods.shift_key(), mods.alt_key());
+    if let Key::Named(named) = key {
+        let to = |motion| Some(DocKey::Move(motion, shift));
+        return match named {
+            NamedKey::ArrowLeft => to(if ctrl { Motion::WordLeft } else { Motion::Left }),
+            NamedKey::ArrowRight => to(if ctrl { Motion::WordRight } else { Motion::Right }),
+            NamedKey::ArrowUp if !alt => to(Motion::Up),
+            NamedKey::ArrowDown if !alt => to(Motion::Down),
+            NamedKey::Home => to(if ctrl { Motion::DocStart } else { Motion::Home }),
+            NamedKey::End => to(if ctrl { Motion::DocEnd } else { Motion::End }),
+            NamedKey::PageUp if !shift || !ctrl => Some(DocKey::PageUp(shift)),
+            NamedKey::PageDown if !shift || !ctrl => Some(DocKey::PageDown(shift)),
+            NamedKey::Enter => Some(DocKey::Newline),
+            NamedKey::Tab if !ctrl => Some(DocKey::Tab),
+            NamedKey::Backspace => Some(DocKey::Backspace(ctrl)),
+            NamedKey::Delete => Some(DocKey::Delete(ctrl)),
+            NamedKey::Escape => Some(DocKey::Escape),
+            NamedKey::Space if !ctrl => Some(DocKey::Insert(" ".into())),
+            _ => None,
+        };
+    }
+    if ctrl && !alt {
+        let Key::Character(c) = key else { return None };
+        return match (c.to_lowercase().as_str(), shift) {
+            ("s", false) => Some(DocKey::Save),
+            ("z", false) => Some(DocKey::Undo),
+            ("z", true) | ("y", false) => Some(DocKey::Redo),
+            ("a", false) => Some(DocKey::SelectAll),
+            ("c", false) => Some(DocKey::Copy),
+            ("x", false) => Some(DocKey::Cut),
+            ("v", false) => Some(DocKey::Paste),
+            ("w", false) => Some(DocKey::CloseDoc),
+            // Ctrl+= and other shortcuts are the app's: never text.
+            _ => None,
+        };
+    }
+    // Ctrl+Alt is AltGr on many layouts (@, {, [): text.
+    text.filter(|t| !t.is_empty() && !t.chars().any(char::is_control))
+        .map(|t| DocKey::Insert(t.to_owned()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn doc_keys() {
+        let none = ModifiersState::empty();
+        let ctrl = ModifiersState::CONTROL;
+        let shift = ModifiersState::SHIFT;
+        assert_eq!(doc_key(&ch("s"), Some("\u{13}"), ctrl), Some(DocKey::Save));
+        assert_eq!(doc_key(&ch("z"), None, ctrl), Some(DocKey::Undo));
+        assert_eq!(doc_key(&ch("Z"), None, ctrl | shift), Some(DocKey::Redo));
+        assert_eq!(doc_key(&ch("y"), None, ctrl), Some(DocKey::Redo));
+        assert_eq!(doc_key(&ch("="), Some("="), ctrl), None, "font size stays a shortcut");
+        assert_eq!(doc_key(&ch("t"), None, ctrl | shift), None, "new tab stays a shortcut");
+        let left = Key::Named(NamedKey::ArrowLeft);
+        assert_eq!(doc_key(&left, None, ctrl | shift), Some(DocKey::Move(Motion::WordLeft, true)));
+        let home = Key::Named(NamedKey::Home);
+        assert_eq!(doc_key(&home, None, ctrl), Some(DocKey::Move(Motion::DocStart, false)));
+        assert_eq!(doc_key(&ch("ñ"), Some("ñ"), none), Some(DocKey::Insert("ñ".into())));
+        let altgr = ModifiersState::CONTROL | ModifiersState::ALT;
+        assert_eq!(doc_key(&ch("@"), Some("@"), altgr), Some(DocKey::Insert("@".into())));
+        let tab = Key::Named(NamedKey::Tab);
+        assert_eq!(doc_key(&tab, None, ctrl), None, "Ctrl+Tab switches tabs");
+    }
 
     #[test]
     fn editor_keys() {
