@@ -1,0 +1,3 @@
+[alias]
+# `cargo r`: run brisa optimized, rebuilding in seconds (profile `fast`).
+r = "run --profile fast"

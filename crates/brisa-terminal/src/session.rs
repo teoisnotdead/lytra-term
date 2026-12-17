@@ -1,0 +1,455 @@
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use alacritty_terminal::event::{Event, EventListener, WindowSize};
+use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
+use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::{self, Term, TermMode};
+use alacritty_terminal::tty;
+use alacritty_terminal::vte::ansi::{CursorShape as VteCursorShape, CursorStyle};
+use brisa_config::Theme;
+use brisa_core::{
+    BlockView, CellSize, CellStyle, CellView, CursorShape, CursorView, GridSize, ScreenSnapshot,
+    SessionId,
+};
+
+use crate::color::ColorResolver;
+use crate::input::InputMode;
+use crate::integration::{assemble_blocks, parse_block_uri};
+use crate::shell::ShellCommand;
+
+/// Something that happened in a session that the UI may need to react to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionEvent {
+    /// New output is available: the session should be redrawn.
+    Wakeup,
+    /// The program set the window title.
+    Title(String),
+    /// The program asked to reset the title.
+    ResetTitle,
+    /// The terminal must answer a query (e.g. cursor position): write this
+    /// back with [`Session::write`].
+    PtyWrite(String),
+    /// The program asked to copy text to the clipboard (OSC 52).
+    ClipboardStore(String),
+    Bell,
+    /// The shell process ended.
+    Exited,
+}
+
+/// Port through which sessions notify the UI. It is called from the PTY
+/// reader thread, so implementations must be cheap and thread-safe
+/// (typically: post a message to the UI event loop).
+pub trait SessionObserver: Send + Sync + 'static {
+    fn on_event(&self, id: SessionId, event: SessionEvent);
+}
+
+/// How to start a session.
+#[derive(Debug, Clone, Default)]
+pub struct SpawnOptions {
+    /// `None` uses [`crate::default_shell`].
+    pub shell: Option<ShellCommand>,
+    pub working_directory: Option<PathBuf>,
+    pub scrollback_lines: usize,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    #[error("could not start the shell: {0}")]
+    Spawn(#[source] std::io::Error),
+}
+
+/// A cell position in the visible viewport (row 0 is the top line shown).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GridPoint {
+    pub col: u16,
+    pub row: u16,
+}
+
+/// One shell process with its terminal state.
+pub struct Session {
+    id: SessionId,
+    term: Arc<FairMutex<Term<Listener>>>,
+    sender: EventLoopSender,
+    grid: GridSize,
+    cell: CellSize,
+}
+
+impl fmt::Debug for Session {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Session").field("id", &self.id).field("grid", &self.grid).finish()
+    }
+}
+
+impl Session {
+    pub fn spawn(
+        id: SessionId,
+        options: &SpawnOptions,
+        grid: GridSize,
+        cell: CellSize,
+        observer: Arc<dyn SessionObserver>,
+    ) -> Result<Self, SessionError> {
+        let shell = options
+            .shell
+            .clone()
+            .or_else(crate::default_shell)
+            .map(|cmd| tty::Shell::new(cmd.program, cmd.args));
+
+        let env = HashMap::from([
+            ("TERM".to_owned(), "xterm-256color".to_owned()),
+            ("COLORTERM".to_owned(), "truecolor".to_owned()),
+            ("TERM_PROGRAM".to_owned(), "brisa".to_owned()),
+        ]);
+
+        let pty_options = tty::Options {
+            shell,
+            working_directory: options.working_directory.clone(),
+            drain_on_exit: true,
+            env,
+            #[cfg(windows)]
+            escape_args: true,
+        };
+
+        let pty =
+            tty::new(&pty_options, window_size(grid, cell), id.0).map_err(SessionError::Spawn)?;
+
+        let listener = Listener { id, observer };
+        let config = term::Config {
+            scrolling_history: options.scrollback_lines,
+            // A thin bar, like modern editors; programs can still change it.
+            default_cursor_style: CursorStyle { shape: VteCursorShape::Beam, blinking: false },
+            ..term::Config::default()
+        };
+        let term = Arc::new(FairMutex::new(Term::new(config, &Dims(grid), listener.clone())));
+
+        let event_loop = EventLoop::new(Arc::clone(&term), listener, pty, true, false)
+            .map_err(SessionError::Spawn)?;
+        let sender = event_loop.channel();
+        // The reader thread runs until the shell exits or we send Shutdown.
+        drop(event_loop.spawn());
+
+        Ok(Self { id, term, sender, grid, cell })
+    }
+
+    pub fn id(&self) -> SessionId {
+        self.id
+    }
+
+    pub fn grid_size(&self) -> GridSize {
+        self.grid
+    }
+
+    /// Sends bytes to the shell (keyboard input, query answers).
+    pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
+        let bytes = bytes.into();
+        if bytes.is_empty() {
+            return;
+        }
+        if let Err(err) = self.sender.send(Msg::Input(bytes)) {
+            log::debug!("session {:?}: write after exit: {err:?}", self.id);
+        }
+    }
+
+    /// Typing jumps back to the live output, like every terminal does.
+    pub fn write_user_input(&self, bytes: impl Into<Cow<'static, [u8]>>) {
+        {
+            let mut term = self.term.lock();
+            if term.grid().display_offset() != 0 {
+                term.scroll_display(Scroll::Bottom);
+            }
+            term.selection = None;
+        }
+        self.write(bytes);
+    }
+
+    pub fn resize(&mut self, grid: GridSize, cell: CellSize) {
+        if grid == self.grid && cell == self.cell {
+            return;
+        }
+        self.grid = grid;
+        self.cell = cell;
+        self.term.lock().resize(Dims(grid));
+        if let Err(err) = self.sender.send(Msg::Resize(window_size(grid, cell))) {
+            log::debug!("session {:?}: resize after exit: {err:?}", self.id);
+        }
+    }
+
+    /// Scrolls the viewport through the history; positive goes up.
+    pub fn scroll(&self, lines: i32) {
+        self.term.lock().scroll_display(Scroll::Delta(lines));
+    }
+
+    pub fn input_mode(&self) -> InputMode {
+        let term = self.term.lock();
+        let mode = term.mode();
+        InputMode {
+            app_cursor: mode.contains(TermMode::APP_CURSOR),
+            bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
+            alternate_scroll: mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL),
+        }
+    }
+
+    /// Starts a text selection at a viewport position.
+    pub fn start_selection(&self, at: GridPoint, side_right: bool) {
+        let mut term = self.term.lock();
+        let point = viewport_to_grid(&term, at);
+        term.selection = Some(Selection::new(SelectionType::Simple, point, side(side_right)));
+    }
+
+    /// Extends the current selection to a viewport position.
+    pub fn update_selection(&self, at: GridPoint, side_right: bool) {
+        let mut term = self.term.lock();
+        let point = viewport_to_grid(&term, at);
+        if let Some(selection) = term.selection.as_mut() {
+            selection.update(point, side(side_right));
+        }
+    }
+
+    pub fn clear_selection(&self) {
+        self.term.lock().selection = None;
+    }
+
+    pub fn selection_text(&self) -> Option<String> {
+        self.term.lock().selection_to_string().filter(|text| !text.is_empty())
+    }
+
+    /// Fills `out` with what is currently visible.
+    pub fn snapshot(&self, theme: &Theme, out: &mut ScreenSnapshot) {
+        let term = self.term.lock();
+        let content = term.renderable_content();
+        let colors = ColorResolver::new(theme, content.colors);
+        let offset = i32::try_from(content.display_offset).unwrap_or(i32::MAX);
+
+        out.reset(self.grid, theme.foreground, theme.background);
+
+        for indexed in content.display_iter {
+            let cell = indexed.cell;
+            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                continue;
+            }
+            let Some((col, row)) = viewport_position(indexed.point, offset) else {
+                continue;
+            };
+            let (fg, mut bg) = colors.cell_colors(cell);
+            if content.selection.is_some_and(|s| s.contains(indexed.point)) {
+                bg = theme.selection;
+            }
+            let ch = if cell.flags.contains(Flags::HIDDEN) { ' ' } else { cell.c };
+            if let Some(slot) = out.get_mut(col, row) {
+                *slot = CellView { ch, fg, bg, style: style(cell.flags) };
+            }
+        }
+
+        let shape = match content.cursor.shape {
+            VteCursorShape::Hidden => None,
+            VteCursorShape::Block => Some(CursorShape::Block),
+            VteCursorShape::HollowBlock => Some(CursorShape::HollowBlock),
+            VteCursorShape::Beam => Some(CursorShape::Beam),
+            VteCursorShape::Underline => Some(CursorShape::Underline),
+        };
+        out.cursor = shape.and_then(|shape| {
+            let (col, row) = viewport_position(content.cursor.point, offset)?;
+            Some(CursorView { col, row, shape, color: theme.accent })
+        });
+
+        out.blocks = blocks(&term, offset);
+        // The command line, right below each header, is drawn bold.
+        let blocks = std::mem::take(&mut out.blocks);
+        for block in &blocks {
+            if let Ok(row) = u16::try_from(block.top + i32::from(block.header_rows)) {
+                for col in 0..self.grid.cols {
+                    if let Some(cell) = out.get_mut(col, row) {
+                        cell.style |= CellStyle::BOLD;
+                    }
+                }
+            }
+        }
+        out.blocks = blocks;
+    }
+}
+
+/// Lines searched above and below the viewport for the headers of blocks
+/// that are only partly visible.
+const BLOCK_SCAN_LIMIT: i32 = 5000;
+/// Rows a wrapped header may take, at most.
+const MAX_HEADER_ROWS: u16 = 8;
+
+/// Finds the command blocks touching the viewport (see [`crate::integration`]).
+fn blocks<T>(term: &Term<T>, display_offset: i32) -> Vec<BlockView> {
+    let grid = term.grid();
+    let cols = grid.columns();
+    let oldest = -i32::try_from(grid.history_size()).unwrap_or(0);
+    let tagged = |line: i32| {
+        let link = grid[Line(line)][Column(0)].hyperlink()?;
+        parse_block_uri(link.uri())
+    };
+    let has_text = |line: i32, col: usize| {
+        let ch = grid[Line(line)][Column(col)].c;
+        ch != ' ' && ch != '\0'
+    };
+    // The header is long enough to wrap in a narrow pane; its continuation
+    // carries the same link but is not a header of its own. The terminal
+    // marks the wrap, but after a resize ConPTY repaints the screen as
+    // plain lines, so a line that fills the whole width also counts as
+    // wrapped.
+    //
+    // That repaint also leaves the old (reflowed) copy of the header in the
+    // scrollback, cut short, right above the new one, which then looks like
+    // its continuation. The new copy repeats the first line of the old one;
+    // a real continuation never does, so that starts a header of its own.
+    let wraps = |line: i32| {
+        grid[Line(line)][Column(cols - 1)].flags.contains(Flags::WRAPLINE)
+            || has_text(line, cols - 1)
+    };
+    let row_text = |line: i32| (0..cols).map(|c| grid[Line(line)][Column(c)].c).collect::<String>();
+    // A continuation carries the link itself (the line under a header, where
+    // the command goes, does not).
+    let continues = |line: i32| {
+        let joined =
+            |l: i32| l > oldest && tagged(l).is_some() && tagged(l - 1).is_some() && wraps(l - 1);
+        if !joined(line) {
+            return false;
+        }
+        let mut start = line - 1;
+        while line - start < i32::from(MAX_HEADER_ROWS) && joined(start) {
+            start -= 1;
+        }
+        row_text(start) != row_text(line)
+    };
+    let header_at = |line: i32| {
+        if continues(line) {
+            return None;
+        }
+        tagged(line).map(|mark| (line, mark))
+    };
+    let last = i32::try_from(grid.screen_lines()).unwrap_or(1) - 1;
+    let first_visible = -display_offset;
+    let last_visible = last - display_offset;
+
+    let mut headers = Vec::new();
+    headers.extend(
+        (oldest.max(first_visible - BLOCK_SCAN_LIMIT)..first_visible).rev().find_map(header_at),
+    );
+    headers.extend((first_visible..=last_visible).filter_map(header_at));
+    headers
+        .extend((last_visible + 1..=last.min(last_visible + BLOCK_SCAN_LIMIT)).find_map(header_at));
+    // The last piece of a repainted header may lose the link: an untagged
+    // line with text right after a header line that fills the width is part
+    // of it.
+    let spills_into = |line: i32| {
+        tagged(line).is_none()
+            && has_text(line - 1, cols - 1)
+            && (0..cols).any(|c| has_text(line, c))
+    };
+    let mut blocks = assemble_blocks(&headers, last, display_offset);
+    for block in &mut blocks {
+        let line = block.top - display_offset;
+        let mut rows = 1;
+        while rows < MAX_HEADER_ROWS
+            && line + i32::from(rows) <= last
+            && (continues(line + i32::from(rows)) || spills_into(line + i32::from(rows)))
+        {
+            rows += 1;
+        }
+        block.header_rows = rows;
+    }
+    blocks
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // Ends the reader thread, which closes the PTY and the shell.
+        let _ = self.sender.send(Msg::Shutdown);
+    }
+}
+
+fn style(flags: Flags) -> CellStyle {
+    let mut style = CellStyle::empty();
+    style.set(CellStyle::BOLD, flags.contains(Flags::BOLD));
+    style.set(CellStyle::ITALIC, flags.contains(Flags::ITALIC));
+    style.set(CellStyle::UNDERLINE, flags.intersects(Flags::ALL_UNDERLINES));
+    style.set(CellStyle::STRIKEOUT, flags.contains(Flags::STRIKEOUT));
+    style.set(CellStyle::WIDE, flags.contains(Flags::WIDE_CHAR));
+    style
+}
+
+fn side(right: bool) -> Side {
+    if right { Side::Right } else { Side::Left }
+}
+
+/// Grid line (negative = history) to viewport row, if it is visible.
+fn viewport_position(point: Point, display_offset: i32) -> Option<(u16, u16)> {
+    let row = u16::try_from(point.line.0 + display_offset).ok()?;
+    let col = u16::try_from(point.column.0).ok()?;
+    Some((col, row))
+}
+
+fn viewport_to_grid<T>(term: &Term<T>, at: GridPoint) -> Point {
+    let offset = i32::try_from(term.grid().display_offset()).unwrap_or(i32::MAX);
+    let max_col = term.columns().saturating_sub(1);
+    let max_line = i32::try_from(term.screen_lines()).unwrap_or(i32::MAX) - 1;
+    Point::new(
+        Line(i32::from(at.row).min(max_line) - offset),
+        Column(usize::from(at.col).min(max_col)),
+    )
+}
+
+fn window_size(grid: GridSize, cell: CellSize) -> WindowSize {
+    WindowSize {
+        num_lines: grid.rows,
+        num_cols: grid.cols,
+        cell_width: cell.width.round() as u16,
+        cell_height: cell.height.round() as u16,
+    }
+}
+
+/// Grid dimensions in the shape `alacritty_terminal` expects.
+struct Dims(GridSize);
+
+impl Dimensions for Dims {
+    fn total_lines(&self) -> usize {
+        self.screen_lines()
+    }
+
+    fn screen_lines(&self) -> usize {
+        usize::from(self.0.rows)
+    }
+
+    fn columns(&self) -> usize {
+        usize::from(self.0.cols)
+    }
+}
+
+/// Adapter from `alacritty_terminal` events to [`SessionEvent`]s.
+#[derive(Clone)]
+struct Listener {
+    id: SessionId,
+    observer: Arc<dyn SessionObserver>,
+}
+
+impl EventListener for Listener {
+    fn send_event(&self, event: Event) {
+        let event = match event {
+            Event::Wakeup => SessionEvent::Wakeup,
+            Event::Title(title) => SessionEvent::Title(title),
+            Event::ResetTitle => SessionEvent::ResetTitle,
+            Event::PtyWrite(text) => SessionEvent::PtyWrite(text),
+            Event::ClipboardStore(_, text) => SessionEvent::ClipboardStore(text),
+            Event::Bell => SessionEvent::Bell,
+            Event::Exit | Event::ChildExit(_) => SessionEvent::Exited,
+            Event::MouseCursorDirty
+            | Event::ClipboardLoad(..)
+            | Event::ColorRequest(..)
+            | Event::TextAreaSizeRequest(_)
+            | Event::CursorBlinkingChange => return,
+        };
+        self.observer.on_event(self.id, event);
+    }
+}

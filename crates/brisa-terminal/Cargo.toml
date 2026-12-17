@@ -1,0 +1,17 @@
+[package]
+name = "brisa-terminal"
+description = "Terminal sessions for brisa: PTY (ConPTY / Unix PTY), VT emulation and keyboard encoding."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+alacritty_terminal.workspace = true
+brisa-config.workspace = true
+brisa-core.workspace = true
+log.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

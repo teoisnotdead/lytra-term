@@ -1,0 +1,67 @@
+# brisa
+
+Terminal rápida y muy ligera (~10 MB de memoria) con ideas de Warp. Escrita 100 % en Rust, sin Electron ni
+webview. *(brisa es un nombre provisional.)*
+
+## Estado: F1 en curso
+
+- [x] Shell real vía ConPTY (Windows) / PTY (Linux, macOS): PowerShell 7 por defecto si existe
+- [x] Emulación VT completa (colores 16/256/truecolor, negrita, subrayado, pantalla alternativa)
+- [x] Dibujo por CPU (~10 MB de memoria) o, opcional, por GPU (wgpu: DirectX 12 / Vulkan / Metal / OpenGL)
+- [x] Diseño oscuro estilo Warp: barra de título propia con pestañas, iconos y botones; cursor de barra
+- [x] Pantalla "Starting PowerShell…" mientras arranca el shell (abajo, en la caja de entrada)
+- [x] Fuentes del sistema con respaldo para símbolos (✓, box drawing, CJK)
+- [x] Fuente Hack incluida (la de Warp) a 13 px; cursor de la caja de entrada que parpadea como en Warp
+- [x] Pestañas (barra clicable, `+`), historial con rueda del ratón, selección y copiar/pegar
+- [x] Configuración TOML y temas
+- [x] Paneles divididos: cada uno con su shell y su caja de entrada; clic o `Alt+flechas` para cambiar, arrastrar la línea para redimensionar
+- [ ] Búsqueda, reporte de ratón para apps TUI, IME
+- [ ] Explorador de archivos y búsqueda global en barra lateral
+- [x] Bloques estilo Warp en PowerShell: cabecera con carpeta, rama git y duración; fondo rojo si falla
+- [x] La pestaña muestra la carpeta actual
+- [x] Caja de entrada abajo estilo Warp: chips de carpeta y rama git, Ctrl+C limpia
+- [x] Coloreado de la línea: programa en verde, subcomando en azul
+- [x] Panel de historial (↑) estilo Warp: título, hace cuánto se ejecutó cada comando y guía de teclas; compartido entre pestañas e incluye el historial de PowerShell (PSReadLine). Las horas se guardan en `%APPDATA%\brisa\history.tsv`
+- [x] Autocompletado con Tab (programas, archivos y carpetas) y sugerencia en gris del historial (Tab o → la acepta)
+
+## Uso
+
+```sh
+cargo r              # optimizado, recompila en ~2 s tras un cambio (perfil `fast`)
+cargo run --release  # el ejecutable final, con LTO: ~1 min tras cada cambio
+```
+
+| Atajo | Acción |
+|---|---|
+| `Ctrl+Shift+T` | Nueva pestaña |
+| `Ctrl+Shift+D` / `Ctrl+Shift+E` | Dividir el panel: nuevo a la derecha / abajo |
+| `Alt+flechas` (o `Ctrl+Alt+flechas`) | Ir al panel de ese lado |
+| `Ctrl+Shift+W` | Cerrar el panel (con el último, la pestaña) |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Pestaña siguiente / anterior |
+| `Alt+1..9` | Ir a la pestaña N |
+| `Ctrl+C` | Copiar si hay selección; si no, interrumpir (^C) |
+| `Ctrl+Shift+C` / `Ctrl+Shift+V` (`Ctrl+V` en Windows) | Copiar / pegar |
+| Clic derecho | Copiar selección, o pegar |
+| `Shift+RePág` / `Shift+AvPág` | Desplazar historial |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Agrandar / achicar / restablecer fuente |
+| `↑` / `↓` (caja de entrada) | Abrir el historial (filtrado por lo escrito) y moverse; `Enter` lo pone en la línea |
+| `Tab` / `Shift+Tab` | Aceptar la sugerencia en gris; si no hay, completar la palabra. Con la lista abierta, siguiente / anterior |
+| `→` o `Fin` al final de la línea | Aceptar la sugerencia en gris (igual que `Tab`) |
+| `Esc` | Cerrar la lista; si no hay, borrar la línea |
+
+Configuración: ver [`docs/config.example.toml`](docs/config.example.toml).
+Modo de dibujo: `[renderer] backend = "cpu" | "gpu"` (ver `docs/ARCHITECTURE.md` para las mediciones). Logs: `RUST_LOG=brisa=debug`.
+
+## Desarrollo
+
+```sh
+cargo test --workspace                                  # tests
+cargo clippy --workspace --all-targets -- -D warnings   # lint (sin warnings)
+cargo fmt --all                                         # formato
+```
+
+La arquitectura y las decisiones de diseño están en [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+Convenciones: código y comentarios en inglés; `unsafe` prohibido a nivel de workspace; errores con
+`thiserror` en librerías y `anyhow` en la app; la lógica pura lleva tests unitarios.
+
+Requisitos: Rust estable (≥ 1.88). Nada más: sin variables de entorno ni claves.

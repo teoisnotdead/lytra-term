@@ -1,0 +1,20 @@
+//! Terminal sessions.
+//!
+//! A [`Session`] owns one shell process running behind a pseudo-terminal
+//! (ConPTY on Windows, a Unix PTY elsewhere) plus the VT state machine that
+//! turns its output into a grid of cells. The emulation itself is delegated
+//! to `alacritty_terminal`; this crate wraps it behind a small API so the
+//! rest of the app never touches it directly and it can be swapped later.
+//!
+//! Sessions report what happens to them (new output, title changes, exit)
+//! through the [`SessionObserver`] port, which the UI layer implements.
+
+mod color;
+mod input;
+mod integration;
+mod session;
+mod shell;
+
+pub use input::{InputMode, Key, Modifiers, NamedKey, encode_key, encode_paste};
+pub use session::{GridPoint, Session, SessionError, SessionEvent, SessionObserver, SpawnOptions};
+pub use shell::{ShellCommand, default_shell};

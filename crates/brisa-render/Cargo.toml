@@ -1,0 +1,22 @@
+[package]
+name = "brisa-render"
+description = "GPU renderer for brisa: draws cell grids with wgpu and a glyph atlas."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+brisa-core.workspace = true
+bytemuck.workspace = true
+dirs.workspace = true
+ab_glyph.workspace = true
+log.workspace = true
+pollster.workspace = true
+raw-window-handle.workspace = true
+softbuffer.workspace = true
+thiserror.workspace = true
+wgpu.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,42 @@
+# Copia este archivo a:
+#   Windows: %APPDATA%\brisa\config.toml
+#   Linux:   ~/.config/brisa/config.toml
+#   macOS:   ~/Library/Application Support/brisa/config.toml
+# Todas las claves son opcionales.
+
+[font]
+family = "Hack"                 # incluida en brisa, como en Warp; o "Cascadia Mono", "Consolas"...
+size = 9.75                     # en puntos: 9.75 pt = 13 px, el tamaño de Warp
+
+[shell]
+# program = "pwsh.exe"          # por defecto: PowerShell 7 si está instalado
+# args = ["-NoLogo"]
+# working_directory = "C:\\Users\\yo\\proyectos"
+# integration = true            # bloques estilo Warp y carpeta en la pestaña (PowerShell)
+
+[window]
+padding = 16.0
+width = 1000
+height = 640
+
+[scrollback]
+lines = 10000
+wheel_lines = 3
+
+[renderer]
+# "cpu": dibuja con el procesador (~10 MB de memoria, recomendado).
+# "gpu": dibuja con la tarjeta gráfica (~60-90 MB por el driver); útil en pantallas 4K o de 144 Hz.
+backend = "cpu"
+
+[theme]
+foreground = "#e8e8e8"
+background = "#050505"
+accent = "#19aad8"      # cursor y resaltados
+selection = "#1f3d4d"
+muted = "#8c8c8c"       # texto secundario (pestañas inactivas)
+border = "#1e1e1e"      # líneas separadoras
+surface = "#1e1e1e"     # pestaña activa y botones al pasar el ratón
+danger = "#c42b1c"      # botón cerrar al pasar el ratón
+error_background = "#1e1110"  # fondo de los bloques cuyo comando falló
+normal = ["#616161", "#ff8272", "#b4fa72", "#fefdc2", "#a5d5fe", "#ff8ffd", "#d0d1fe", "#f1f1f1"]
+bright = ["#8e8e8e", "#ffc4bd", "#d6fcb9", "#fefdd5", "#c1e3fe", "#ffb1fe", "#e5e6fe", "#feffff"]
