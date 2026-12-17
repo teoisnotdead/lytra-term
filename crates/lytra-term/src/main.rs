@@ -29,7 +29,13 @@ fn main() -> anyhow::Result<()> {
     .init();
 
     move_old_files();
-    let config = Config::load_or_default();
+    let (config, config_error) = Config::load();
+    let config_path = Config::default_path();
+    if let Some(path) = &config_path
+        && let Err(err) = Config::create_themes_dir(path)
+    {
+        log::warn!("could not write the themes folder: {err}");
+    }
 
     let event_loop = EventLoop::<AppEvent>::with_user_event()
         .build()
@@ -37,7 +43,16 @@ fn main() -> anyhow::Result<()> {
     // Sleep until something happens: no polling, 0% CPU when idle.
     event_loop.set_control_flow(ControlFlow::Wait);
 
-    let mut app = App::new(config, event_loop.create_proxy());
+    let proxy = event_loop.create_proxy();
+    // Saved settings and themes apply without restarting.
+    if let Some(path) = config_path {
+        let proxy = proxy.clone();
+        lytra_term_config::watch(path, move || {
+            // Fails only when the event loop is gone, i.e. while shutting down.
+            let _ = proxy.send_event(AppEvent::ConfigChanged);
+        });
+    }
+    let mut app = App::new(config, config_error.map(|err| err.summary()), proxy);
     event_loop.run_app(&mut app).context("event loop failed")?;
     app.into_result()
 }

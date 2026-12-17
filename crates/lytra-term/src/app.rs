@@ -50,6 +50,8 @@ const UNFOCUSED_DIM: f32 = 0.35;
 #[derive(Debug)]
 pub enum AppEvent {
     Session(SessionId, SessionEvent),
+    /// The config file or a theme file was saved.
+    ConfigChanged,
 }
 
 /// Forwards session events to the winit event loop.
@@ -191,6 +193,9 @@ struct FramePacer {
 
 pub struct App {
     config: Config,
+    /// Why the config file could not be used, shown in the window until it
+    /// is fixed.
+    config_error: Option<String>,
     observer: Arc<dyn SessionObserver>,
     ui: Option<Ui>,
     tabs: Tabs<Tab>,
@@ -215,10 +220,15 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(config: Config, proxy: EventLoopProxy<AppEvent>) -> Self {
+    pub fn new(
+        config: Config,
+        config_error: Option<String>,
+        proxy: EventLoopProxy<AppEvent>,
+    ) -> Self {
         let font_size = config.font.size;
         Self {
             config,
+            config_error,
             observer: Arc::new(ProxyObserver(proxy)),
             ui: None,
             tabs: Tabs::default(),
@@ -676,6 +686,8 @@ impl App {
             .map(|(i, tab)| TabView { title: tab.title(), active: i == active })
             .collect();
 
+        let config_error = self.config_error.as_deref();
+        let content = ui.content;
         ui.renderer.render(theme.background, |p: &mut Painter<'_>| {
             chrome.paint(p, theme, &views, state);
             for frame in &panes {
@@ -689,6 +701,9 @@ impl App {
                 if dim && !frame.focused {
                     p.rounded_rect(frame.pane.layout.pane, 0.0, theme.background, UNFOCUSED_DIM);
                 }
+            }
+            if let Some(error) = config_error {
+                chrome::paint_notice(p, theme, content, scale, error);
             }
         });
         log::debug!("frame in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
@@ -832,6 +847,45 @@ impl App {
             log::error!("{err}");
         }
         self.relayout();
+    }
+
+    /// Reads the config again after it was saved. A config with a mistake
+    /// is not used: the current one stays and a notice says what is wrong.
+    fn reload_config(&mut self) {
+        let Some(path) = Config::default_path() else { return };
+        match Config::load_from(&path) {
+            Ok(config) => {
+                self.config_error = None;
+                self.apply_config(config);
+            }
+            Err(err) => {
+                log::warn!("{err}; keeping the current settings");
+                self.config_error = Some(err.summary());
+            }
+        }
+        self.request_redraw();
+    }
+
+    /// Switches to `new` settings. The shell and the renderer stay as they
+    /// started: running shells could not follow them.
+    fn apply_config(&mut self, mut new: Config) {
+        if new.shell != self.config.shell || new.renderer != self.config.renderer {
+            log::info!("[shell] and [renderer] changes apply after restarting Lytra Term");
+        }
+        new.shell = self.config.shell.clone();
+        new.renderer = self.config.renderer;
+        let old = std::mem::replace(&mut self.config, new);
+        let font = &self.config.font;
+        if font.size != old.font.size {
+            // A new size in the file wins over Ctrl+= / Ctrl+-.
+            self.font_size = font.size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+        }
+        if *font != old.font {
+            // Also lays everything out again.
+            self.reload_font();
+        } else if self.config.window.padding != old.window.padding {
+            self.relayout();
+        }
     }
 
     fn clipboard(&mut self) -> Option<&mut arboard::Clipboard> {
@@ -1139,6 +1193,7 @@ impl ApplicationHandler<AppEvent> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: AppEvent) {
         match event {
             AppEvent::Session(id, event) => self.handle_session_event(event_loop, id, event),
+            AppEvent::ConfigChanged => self.reload_config(),
         }
     }
 

@@ -1,10 +1,10 @@
 use lytra_term_core::Rgb;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 /// Color theme: terminal colors plus the window chrome.
 ///
-/// In the config, `preset` picks a built-in theme and any color given next
-/// to it replaces that one color (see [`ThemeFile`]).
+/// In the config, `preset` names a theme (a file in the `themes` folder or a
+/// built-in one) and any color given next to it replaces that one color.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Theme {
     pub foreground: Rgb,
@@ -78,23 +78,16 @@ impl Default for Theme {
     }
 }
 
-/// A built-in theme.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Preset {
-    /// Near-black, like Warp's.
-    #[default]
-    Dark,
-    /// The colors of Lytra (lytra.app, Lytra TV): blue-gray dark background
-    /// and violet accent.
-    Lytra,
-}
+/// Names of the themes built into Lytra Term.
+pub const BUILTIN_THEMES: [&str; 2] = ["dark", "lytra"];
 
 impl Theme {
-    pub fn preset(preset: Preset) -> Self {
-        match preset {
-            Preset::Dark => Self::default(),
-            Preset::Lytra => Self::lytra(),
+    /// The built-in theme called `name`.
+    pub fn builtin(name: &str) -> Option<Self> {
+        match name {
+            "dark" => Some(Self::default()),
+            "lytra" => Some(Self::lytra()),
+            _ => None,
         }
     }
 
@@ -135,14 +128,60 @@ impl Theme {
             ],
         }
     }
+
+    /// The theme as a theme file (`themes/<name>.toml`), with comments that
+    /// explain how to use it.
+    pub fn to_theme_file(&self, name: &str) -> String {
+        let list = |colors: &[Rgb; 8]| {
+            colors.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ")
+        };
+        format!(
+            "\
+# Tema \"{name}\" de Lytra Term.
+#
+# Cambia los colores y guarda: la terminal se actualiza sola.
+# Para hacer tu propio tema, copia este archivo con otro nombre (por ejemplo
+# mio.toml) y elígelo en config.toml (la carpeta de arriba) con:
+#   [theme]
+#   preset = \"mio\"
+# Un tema puede partir de otro con `preset = \"...\"` y cambiar solo algunos
+# colores. Si borras este archivo, \"{name}\" vuelve a sus colores de fábrica.
+
+foreground = \"{}\"
+background = \"{}\"
+accent = \"{}\"            # cursor y resaltados
+selection = \"{}\"         # fondo del texto seleccionado
+muted = \"{}\"             # texto secundario (pestañas inactivas)
+border = \"{}\"            # líneas separadoras
+surface = \"{}\"           # pestaña activa y botones al pasar el ratón
+danger = \"{}\"            # botón cerrar al pasar el ratón
+error_background = \"{}\"  # fondo de los bloques cuyo comando falló
+
+# Colores ANSI: negro, rojo, verde, amarillo, azul, magenta, cian, blanco.
+normal = [{}]
+bright = [{}]
+",
+            self.foreground,
+            self.background,
+            self.accent,
+            self.selection,
+            self.muted,
+            self.border,
+            self.surface,
+            self.danger,
+            self.error_background,
+            list(&self.normal),
+            list(&self.bright),
+        )
+    }
 }
 
-/// `[theme]` as written in the config: a preset plus single colors that
-/// replace the preset's.
+/// A theme as written in the config's `[theme]` or in a theme file: the
+/// theme it starts from plus single colors that replace that theme's.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-struct ThemeFile {
-    preset: Preset,
+pub(crate) struct ThemeFile {
+    pub(crate) preset: Option<String>,
     foreground: Option<Rgb>,
     background: Option<Rgb>,
     accent: Option<Rgb>,
@@ -156,30 +195,29 @@ struct ThemeFile {
     bright: Option<[Rgb; 8]>,
 }
 
-impl<'de> Deserialize<'de> for Theme {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let file = ThemeFile::deserialize(deserializer)?;
-        let mut theme = Theme::preset(file.preset);
+impl ThemeFile {
+    /// `base` with this file's colors on top.
+    pub(crate) fn apply(&self, mut theme: Theme) -> Theme {
         let set = |slot: &mut Rgb, value: Option<Rgb>| {
             if let Some(value) = value {
                 *slot = value;
             }
         };
-        set(&mut theme.foreground, file.foreground);
-        set(&mut theme.background, file.background);
-        set(&mut theme.accent, file.accent);
-        set(&mut theme.selection, file.selection);
-        set(&mut theme.muted, file.muted);
-        set(&mut theme.border, file.border);
-        set(&mut theme.surface, file.surface);
-        set(&mut theme.danger, file.danger);
-        set(&mut theme.error_background, file.error_background);
-        if let Some(normal) = file.normal {
+        set(&mut theme.foreground, self.foreground);
+        set(&mut theme.background, self.background);
+        set(&mut theme.accent, self.accent);
+        set(&mut theme.selection, self.selection);
+        set(&mut theme.muted, self.muted);
+        set(&mut theme.border, self.border);
+        set(&mut theme.surface, self.surface);
+        set(&mut theme.danger, self.danger);
+        set(&mut theme.error_background, self.error_background);
+        if let Some(normal) = self.normal {
             theme.normal = normal;
         }
-        if let Some(bright) = file.bright {
+        if let Some(bright) = self.bright {
             theme.bright = bright;
         }
-        Ok(theme)
+        theme
     }
 }

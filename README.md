@@ -13,7 +13,8 @@ webview.
 - [x] Fuentes del sistema con respaldo para símbolos (✓, box drawing, CJK)
 - [x] Fuente Hack incluida (la de Warp) a 13 px; cursor de la caja de entrada que parpadea como en Warp
 - [x] Pestañas (barra clicable, `+`), historial con rueda del ratón, selección y copiar/pegar
-- [x] Configuración TOML y temas: `dark` (por defecto) y `lytra` (`[theme] preset = "lytra"`)
+- [x] Configuración TOML que se aplica al guardar, sin reiniciar; los errores se muestran en la ventana
+- [x] Temas como archivos en `%APPDATA%\lytra-term\themes\` (`dark` y `lytra` incluidos): copia uno, cámbialo y elígelo con `[theme] preset = "nombre"`
 - [x] Paneles divididos: cada uno con su shell y su caja de entrada; clic o `Alt+flechas` para cambiar, arrastrar la línea para redimensionar
 - [ ] Búsqueda, reporte de ratón para apps TUI, IME
 - [ ] Explorador de archivos y búsqueda global en barra lateral

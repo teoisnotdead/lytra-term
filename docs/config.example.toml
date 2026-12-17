@@ -3,6 +3,10 @@
 #   Linux:   ~/.config/lytra-term/config.toml
 #   macOS:   ~/Library/Application Support/lytra-term/config.toml
 # Todas las claves son opcionales.
+#
+# Al guardar, Lytra Term aplica el tema, la fuente, el padding y el
+# historial sin reiniciar. [shell] y [renderer] se aplican al volver a abrirla.
+# Si el archivo tiene un error, la ventana lo muestra y sigue con lo anterior.
 
 [font]
 family = "Hack"                 # incluida en Lytra Term, como en Warp; o "Cascadia Mono", "Consolas"...
@@ -29,17 +33,12 @@ wheel_lines = 3
 backend = "cpu"
 
 [theme]
-# Tema base: "dark" (por defecto) o "lytra" (los colores de Lytra: fondo gris
-# azulado y acento violeta). Cada color de abajo reemplaza solo ese color.
+# Los temas son archivos en la carpeta "themes", junto a este archivo
+# (themes/<nombre>.toml). Vienen "dark" (por defecto) y "lytra" (fondo gris
+# azulado y acento violeta). Para hacer el tuyo, copia uno con otro nombre,
+# cambia sus colores y ponlo aquí: preset = "mio".
 preset = "dark"
-foreground = "#e8e8e8"
-background = "#050505"
-accent = "#19aad8"      # cursor y resaltados
-selection = "#1f3d4d"
-muted = "#8c8c8c"       # texto secundario (pestañas inactivas)
-border = "#1e1e1e"      # líneas separadoras
-surface = "#1e1e1e"     # pestaña activa y botones al pasar el ratón
-danger = "#c42b1c"      # botón cerrar al pasar el ratón
-error_background = "#1e1110"  # fondo de los bloques cuyo comando falló
-normal = ["#616161", "#ff8272", "#b4fa72", "#fefdc2", "#a5d5fe", "#ff8ffd", "#d0d1fe", "#f1f1f1"]
-bright = ["#8e8e8e", "#ffc4bd", "#d6fcb9", "#fefdd5", "#c1e3fe", "#ffb1fe", "#e5e6fe", "#feffff"]
+# Un color puesto aquí reemplaza solo ese color del tema:
+# accent = "#19aad8"            # cursor y resaltados
+# Las claves son las de los archivos de tema: foreground, background, accent,
+# selection, muted, border, surface, danger, error_background, normal y bright.
