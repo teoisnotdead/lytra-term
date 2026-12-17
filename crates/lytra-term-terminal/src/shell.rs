@@ -10,10 +10,12 @@ pub struct ShellCommand {
 impl ShellCommand {
     /// Human-friendly name, e.g. `C:\...\pwsh.exe` -> `PowerShell`.
     pub fn display_name(&self) -> String {
-        let stem = Path::new(&self.program)
+        // Both separators, whatever the OS: a config written on Windows
+        // still names its shell correctly elsewhere.
+        let file = self.program.rsplit(['/', '\\']).next().unwrap_or(&self.program);
+        let stem = Path::new(file)
             .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| self.program.clone());
+            .map_or_else(|| file.to_owned(), |s| s.to_string_lossy().into_owned());
         match stem.to_ascii_lowercase().as_str() {
             "pwsh" | "powershell" => "PowerShell".into(),
             "cmd" => "Command Prompt".into(),
