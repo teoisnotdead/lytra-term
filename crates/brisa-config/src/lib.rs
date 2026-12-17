@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-pub use theme::Theme;
+pub use theme::{Preset, Theme};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -185,6 +185,21 @@ mod tests {
         let cfg = Config::from_toml("[renderer]\nbackend = \"gpu\"\n", Path::new("t.toml"))
             .expect("valid");
         assert_eq!(cfg.renderer.backend, RendererBackend::Gpu);
+    }
+
+    #[test]
+    fn the_lytra_preset_can_be_picked_and_adjusted() {
+        let cfg = Config::from_toml(
+            "[theme]\npreset = \"lytra\"\naccent = \"#ff0000\"\n",
+            Path::new("t.toml"),
+        )
+        .expect("valid");
+        let lytra = Theme::preset(Preset::Lytra);
+        assert_eq!(cfg.theme.background, lytra.background, "from the preset");
+        assert_eq!(cfg.theme.accent, brisa_core::Rgb::hex(0xff0000), "overridden");
+        assert_ne!(lytra, Theme::default());
+        let err = Config::from_toml("[theme]\npreset = \"nope\"\n", Path::new("t.toml"));
+        assert!(matches!(err, Err(ConfigError::Parse { .. })));
     }
 
     #[test]

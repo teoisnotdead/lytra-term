@@ -29,6 +29,9 @@ wheel_lines = 3
 backend = "cpu"
 
 [theme]
+# Tema base: "dark" (por defecto) o "lytra" (los colores de Lytra: fondo gris
+# azulado y acento violeta). Cada color de abajo reemplaza solo ese color.
+preset = "dark"
 foreground = "#e8e8e8"
 background = "#050505"
 accent = "#19aad8"      # cursor y resaltados

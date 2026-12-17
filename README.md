@@ -13,7 +13,7 @@ webview. *(brisa es un nombre provisional.)*
 - [x] Fuentes del sistema con respaldo para símbolos (✓, box drawing, CJK)
 - [x] Fuente Hack incluida (la de Warp) a 13 px; cursor de la caja de entrada que parpadea como en Warp
 - [x] Pestañas (barra clicable, `+`), historial con rueda del ratón, selección y copiar/pegar
-- [x] Configuración TOML y temas
+- [x] Configuración TOML y temas: `dark` (por defecto) y `lytra` (`[theme] preset = "lytra"`)
 - [x] Paneles divididos: cada uno con su shell y su caja de entrada; clic o `Alt+flechas` para cambiar, arrastrar la línea para redimensionar
 - [ ] Búsqueda, reporte de ratón para apps TUI, IME
 - [ ] Explorador de archivos y búsqueda global en barra lateral
