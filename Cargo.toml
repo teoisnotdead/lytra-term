@@ -27,6 +27,7 @@ dirs = "7"
 env_logger = { version = "0.11", default-features = false, features = ["auto-color"] }
 log = "0.4"
 pollster = "1"
+pulldown-cmark = { version = "0.13", default-features = false }
 raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 softbuffer = "0.4"

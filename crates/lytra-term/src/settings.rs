@@ -1,4 +1,5 @@
-//! Opening the settings file in the user's editor.
+//! Opening things outside the app: the settings file in an editor, web
+//! links in the browser.
 
 use std::path::Path;
 use std::process::Command;
@@ -80,4 +81,60 @@ fn editor_command(path: &Path) -> Command {
     let mut command = Command::new("xdg-open");
     command.arg(path);
     command
+}
+
+/// Whether `target` is an address for the browser or the mail program, the
+/// only links opened outside the app.
+pub fn is_web_address(target: &str) -> bool {
+    let lower = target.to_ascii_lowercase();
+    ["https://", "http://", "mailto:"].iter().any(|scheme| lower.starts_with(scheme))
+}
+
+/// Opens a web address in the default browser. Anything else is refused:
+/// a link in a file must not run programs.
+pub fn open_url(url: &str) {
+    if !is_web_address(url) {
+        log::warn!("not opening {url}: not a web address");
+        return;
+    }
+    if let Err(err) = url_command(url).spawn() {
+        log::warn!("could not open {url}: {err}");
+    }
+}
+
+/// The program that opens `url`; no shell in between, so nothing in the
+/// address is read as a command.
+#[cfg(windows)]
+fn url_command(url: &str) -> Command {
+    let mut command = Command::new("rundll32.exe");
+    command.arg("url.dll,FileProtocolHandler").arg(url);
+    command
+}
+
+#[cfg(target_os = "macos")]
+fn url_command(url: &str) -> Command {
+    let mut command = Command::new("open");
+    command.arg(url);
+    command
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn url_command(url: &str) -> Command {
+    let mut command = Command::new("xdg-open");
+    command.arg(url);
+    command
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_web_addresses_leave_the_app() {
+        assert!(is_web_address("https://github.com"));
+        assert!(is_web_address("MAILTO:a@b.c"));
+        assert!(!is_web_address("docs/README.md"));
+        assert!(!is_web_address("file:///C:/Windows/System32/calc.exe"));
+        assert!(!is_web_address("javascript:alert(1)"));
+    }
 }

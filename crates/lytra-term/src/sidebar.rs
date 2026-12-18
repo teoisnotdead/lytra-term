@@ -12,7 +12,7 @@ use lytra_term_config::Theme;
 use lytra_term_core::Rect;
 use lytra_term_render::{FontKind, Painter, TextStyle};
 
-use crate::chrome::{self, Icon};
+use crate::icons;
 
 /// Sizes in logical pixels (multiplied by the display scale).
 pub const WIDTH: f32 = 240.0;
@@ -23,11 +23,6 @@ const TOP_PAD: f32 = 8.0;
 const FONT_SIZE: f32 = 12.5;
 /// A folder with more entries than this shows only the first ones.
 const MAX_ENTRIES: usize = 2000;
-
-const ICON_CHEVRON_RIGHT: Icon = Icon { glyph: '\u{E76C}', fallback: '›' };
-const ICON_CHEVRON_DOWN: Icon = Icon { glyph: '\u{E70D}', fallback: '⌄' };
-const ICON_FOLDER: Icon = Icon { glyph: '\u{E8B7}', fallback: '▪' };
-const ICON_FILE: Icon = Icon { glyph: '\u{E7C3}', fallback: '·' };
 
 /// One line of the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,21 +159,31 @@ impl Sidebar {
                 break;
             }
             let line = Rect::new(area.x + s(4.0), y, area.w - s(8.0) - 1.0, row_h);
-            if self.selected.as_ref() == Some(&row.path) {
+            // The row's color, also what the icons are hollowed with.
+            let behind = if self.selected.as_ref() == Some(&row.path) {
                 p.rounded_rect(line, s(4.0), theme.surface, 1.0);
+                theme.surface
             } else if self.hover == Some(index) {
                 p.rounded_rect(line, s(4.0), theme.surface, 0.5);
-            }
+                theme.background.mix(theme.surface, 0.5)
+            } else {
+                theme.background
+            };
 
             let mut x = area.x + s(LEFT_PAD) + row.depth as f32 * s(INDENT);
             let slot = |x: f32| Rect::new(x, y, icon_box, row_h);
             if row.is_dir {
-                let chevron = if row.expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT };
-                chrome::button_icon(p, slot(x), chevron, s(8.0), theme.muted);
+                icons::chevron(p, slot(x), s(14.0), row.expanded, theme.muted);
             }
             x += icon_box;
-            let icon = if row.is_dir { ICON_FOLDER } else { ICON_FILE };
-            chrome::button_icon(p, slot(x), icon, s(12.0), theme.muted);
+            let (icon_rect, size) = (slot(x), s(15.0));
+            if row.is_dir {
+                icons::folder(p, icon_rect, size, theme.muted, behind);
+            } else if icons::is_markdown(&row.path) {
+                icons::markdown(p, icon_rect, size, theme.muted, behind);
+            } else {
+                icons::file(p, icon_rect, size, theme.muted, behind);
+            }
             x += icon_box + s(6.0);
             if x < right {
                 p.text_clipped(

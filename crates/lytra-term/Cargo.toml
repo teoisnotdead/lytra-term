@@ -19,6 +19,7 @@ lytra-term-render.workspace = true
 lytra-term-terminal.workspace = true
 env_logger.workspace = true
 log.workspace = true
+pulldown-cmark.workspace = true
 dirs.workspace = true
 winit.workspace = true
 

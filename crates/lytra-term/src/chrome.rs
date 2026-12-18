@@ -40,7 +40,6 @@ const ICON_MINIMIZE: Icon = Icon { glyph: '\u{E921}', fallback: '–' };
 const ICON_MAXIMIZE: Icon = Icon { glyph: '\u{E922}', fallback: '□' };
 const ICON_RESTORE: Icon = Icon { glyph: '\u{E923}', fallback: '❐' };
 const ICON_SETTINGS: Icon = Icon { glyph: '\u{E713}', fallback: '⚙' };
-const ICON_SIDEBAR: Icon = Icon { glyph: '\u{E8A0}', fallback: '☰' };
 
 /// What is under the pointer in the title bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,7 +230,8 @@ impl Chrome {
         } else {
             theme.muted
         };
-        button_icon(p, sidebar, ICON_SIDEBAR, s(ICON_SIZE + 2.0), sidebar_color);
+        let behind = if hover(ChromeHit::Sidebar) { theme.surface } else { theme.background };
+        crate::icons::sidebar(p, sidebar, s(16.0), sidebar_color, behind);
 
         if hover(ChromeHit::NewTab) {
             p.rect(self.new_tab.x, 0.0, self.new_tab.w, self.height, theme.surface);

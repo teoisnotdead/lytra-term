@@ -34,6 +34,9 @@ const HACK_BOLD: &[u8] = include_bytes!("../fonts/Hack-Bold.ttf");
 const UI_FAMILIES: &[&str] =
     &["Segoe UI", "SF Pro Text", "Helvetica Neue", "Cantarell", "Noto Sans", "DejaVu Sans"];
 
+/// Italic interface fonts, by file stem.
+const UI_ITALIC_STEMS: &[&str] = &["segoeuii", "notosansitalic", "dejavusansoblique"];
+
 /// Icon fonts, by file stem. Both Windows fonts share the same code points.
 const ICON_STEMS: &[&str] = &["segoeicons", "segmdl2"];
 
@@ -68,6 +71,8 @@ pub enum FontKind {
     /// Interface font.
     Ui,
     UiBold,
+    /// Interface font, italic (emphasis in Markdown).
+    UiItalic,
     /// Icon font (Segoe Fluent Icons / MDL2 Assets on Windows).
     Icon,
 }
@@ -142,6 +147,7 @@ enum Slot {
     MonoBold,
     Ui,
     UiBold,
+    UiItalic,
     Icon,
     Fallback(usize),
 }
@@ -159,6 +165,7 @@ pub(crate) struct FontSystem {
     mono_bold: Option<Font>,
     ui: Option<Font>,
     ui_bold: Option<Font>,
+    ui_italic: Option<Font>,
     icon: Option<Font>,
     fallbacks: Vec<LazyFont>,
     mono_px: f32,
@@ -182,6 +189,11 @@ impl FontSystem {
             .find_map(|family| index.load_family(family))
             .map_or((None, None), |(regular, bold)| (Some(regular), bold));
 
+        let ui_italic = UI_ITALIC_STEMS
+            .iter()
+            .filter_map(|stem| index.find_stem(stem))
+            .find_map(|p| load_font(&p));
+
         let icon =
             ICON_STEMS.iter().filter_map(|stem| index.find_stem(stem)).find_map(|p| load_font(&p));
 
@@ -192,7 +204,7 @@ impl FontSystem {
             .collect();
 
         let metrics = cell_metrics(&mono, px);
-        Ok(Self { mono, mono_bold, ui, ui_bold, icon, fallbacks, mono_px: px, metrics })
+        Ok(Self { mono, mono_bold, ui, ui_bold, ui_italic, icon, fallbacks, mono_px: px, metrics })
     }
 
     pub(crate) fn metrics(&self) -> CellMetrics {
@@ -228,6 +240,9 @@ impl FontSystem {
             FontKind::MonoBold => self.mono_bold.as_ref().unwrap_or(&self.mono),
             FontKind::Ui => self.ui.as_ref().unwrap_or(&self.mono),
             FontKind::UiBold => self.ui_bold.as_ref().or(self.ui.as_ref()).unwrap_or(&self.mono),
+            FontKind::UiItalic => {
+                self.ui_italic.as_ref().or(self.ui.as_ref()).unwrap_or(&self.mono)
+            }
         }
     }
 
@@ -238,6 +253,7 @@ impl FontSystem {
             FontKind::MonoBold => &[Slot::MonoBold, Slot::Mono],
             FontKind::Ui => &[Slot::Ui, Slot::Mono],
             FontKind::UiBold => &[Slot::UiBold, Slot::Ui, Slot::Mono],
+            FontKind::UiItalic => &[Slot::UiItalic, Slot::Ui, Slot::Mono],
             FontKind::Icon => &[Slot::Icon, Slot::Mono],
         };
         let slot = order
@@ -255,6 +271,7 @@ impl FontSystem {
             Slot::MonoBold => self.mono_bold.as_ref(),
             Slot::Ui => self.ui.as_ref(),
             Slot::UiBold => self.ui_bold.as_ref(),
+            Slot::UiItalic => self.ui_italic.as_ref(),
             Slot::Icon => self.icon.as_ref(),
             Slot::Fallback(index) => match self.fallbacks.get(index) {
                 Some(LazyFont::Loaded(font)) => Some(font),

@@ -20,7 +20,8 @@ webview.
 - [x] Explorador de archivos en la barra lateral (botón arriba a la izquierda o `Ctrl+Shift+B`): sigue la carpeta del shell; doble clic en una carpeta hace `cd`, en un archivo escribe su ruta
 - [x] Editor de archivos: clic en un archivo del explorador y se abre a la derecha, una pestaña por archivo. Se edita como en cualquier editor (selección con Shift o arrastrando, `Ctrl+Z` / `Ctrl+Y`, `Ctrl+C` / `X` / `V`, `Ctrl+A`) y `Ctrl+S` guarda; un punto ● marca los cambios sin guardar. `Esc` o un clic en la terminal le devuelven el teclado
 - [x] Confirmación al cerrar: si un archivo tiene cambios sin guardar, se pregunta si guardarlos (Guardar / No guardar / Cancelar); si una pestaña, panel o la ventana tiene un comando en marcha, se pregunta antes de cerrarlo (solo con la integración del shell)
-- [ ] Markdown formateado en un panel aparte (Rendered / Raw) y búsqueda global
+- [x] Markdown formateado en un panel aparte: los `.md` se abren a la derecha con títulos, listas y tareas, citas, código, tablas y enlaces (los web abren el navegador, los relativos se abren aquí, los `#` saltan al título). El selector **Rendered / Raw** muestra el texto para editarlo y guardarlo
+- [ ] Búsqueda global
 - [x] Bloques estilo Warp en PowerShell: cabecera con carpeta, rama git y duración; fondo rojo si falla
 - [x] La pestaña muestra la carpeta actual
 - [x] Caja de entrada abajo estilo Warp: chips de carpeta y rama git, Ctrl+C limpia
@@ -47,7 +48,7 @@ cargo run --release  # el ejecutable final, con LTO: ~1 min tras cada cambio
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` (`Ctrl+V` en Windows) | Copiar / pegar |
 | Clic derecho | Copiar selección, o pegar |
 | `Shift+RePág` / `Shift+AvPág` | Desplazar historial |
-| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Agrandar / achicar / restablecer fuente |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0`, o `Ctrl` + rueda | Agrandar / achicar / restablecer fuente |
 | `Ctrl+Shift+B` o el botón de arriba a la izquierda | Mostrar u ocultar el explorador de archivos |
 | `Ctrl+,` o el engranaje de la barra | Abrir los ajustes (`config.toml`; si no existe, se crea con todas las opciones comentadas) |
 | `↑` / `↓` (caja de entrada) | Abrir el historial (filtrado por lo escrito) y moverse; `Enter` lo pone en la línea |

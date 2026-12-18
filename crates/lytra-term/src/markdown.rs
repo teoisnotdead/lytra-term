@@ -1,0 +1,896 @@
+//! Markdown shown formatted, like Warp's "Rendered" view: headings, text
+//! with bold, italic, code and links, lists and task lists, quotes, code
+//! blocks, tables and rules.
+//!
+//! [`parse`] turns the text into [`Block`]s (pure, unit-tested); [`paint`]
+//! lays them out, wrapping lines to the width, and draws them. Raw HTML is
+//! left out; images show their description.
+
+use lytra_term_config::Theme;
+use lytra_term_core::{Rect, Rgb};
+use lytra_term_render::{FontKind, Painter, TextStyle};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+
+/// Sizes in logical pixels (multiplied by the display scale).
+const PAD: f32 = 28.0;
+const MAX_WIDTH: f32 = 820.0;
+const TEXT_SIZE: f32 = 14.0;
+const CODE_SIZE: f32 = 12.5;
+const HEADING_SIZES: [f32; 6] = [26.0, 21.0, 17.5, 15.5, 14.0, 13.0];
+const LINE_SPACING: f32 = 1.55;
+const BLOCK_GAP: f32 = 12.0;
+const LIST_INDENT: f32 = 24.0;
+const QUOTE_INDENT: f32 = 18.0;
+const CODE_PAD: f32 = 12.0;
+const CELL_PAD: f32 = 10.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Style {
+    pub bold: bool,
+    pub italic: bool,
+    pub code: bool,
+    pub strike: bool,
+    /// Image descriptions and the like: dimmer.
+    pub muted: bool,
+}
+
+/// A piece of text in one style.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Span {
+    pub text: String,
+    pub style: Style,
+    /// Index of its target in [`Markdown::links`].
+    pub link: Option<usize>,
+}
+
+/// What a list item starts with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Marker {
+    /// A later paragraph of the same item.
+    None,
+    Bullet,
+    Number(u64),
+    Task(bool),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kind {
+    /// Level 1 to 6.
+    Heading(u8),
+    Paragraph,
+    Item(Marker),
+    Code(Vec<String>),
+    Rule,
+    /// Rows of cells; the first row is the header.
+    Table(Vec<Vec<Vec<Span>>>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    pub kind: Kind,
+    pub spans: Vec<Span>,
+    /// How deep in lists (items and what they hold).
+    pub depth: u8,
+    /// How deep in quotes.
+    pub quote: u8,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Markdown {
+    pub blocks: Vec<Block>,
+    /// Link targets, as written.
+    pub links: Vec<String>,
+}
+
+impl Markdown {
+    /// The plain text of a block's spans.
+    fn block_text(block: &Block) -> String {
+        block.spans.iter().map(|s| s.text.as_str()).collect()
+    }
+}
+
+/// GitHub's anchor for a heading: "## Hello, World" → "hello-world".
+pub fn slug(text: &str) -> String {
+    text.trim()
+        .chars()
+        .filter_map(|c| match c {
+            ' ' => Some('-'),
+            c if c.is_alphanumeric() || c == '-' || c == '_' => Some(c.to_ascii_lowercase()),
+            _ => None,
+        })
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+pub fn parse(text: &str) -> Markdown {
+    let options =
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let mut b = Builder::default();
+    for event in Parser::new_ext(text, options) {
+        b.event(event);
+    }
+    b.flush();
+    Markdown { blocks: b.blocks, links: b.links }
+}
+
+/// The state while reading the parser's events.
+#[derive(Debug, Default)]
+struct Builder {
+    blocks: Vec<Block>,
+    links: Vec<String>,
+    current: Option<Block>,
+    style: Style,
+    bold: u8,
+    italic: u8,
+    link: Option<usize>,
+    /// Open lists: the next number of ordered ones.
+    lists: Vec<Option<u64>>,
+    /// Marker of an item whose text has not started.
+    pending: Option<Marker>,
+    quote: u8,
+    code: Option<String>,
+    table: Option<Vec<Vec<Vec<Span>>>>,
+    in_image: bool,
+}
+
+impl Builder {
+    fn depth(&self) -> u8 {
+        u8::try_from(self.lists.len()).unwrap_or(u8::MAX)
+    }
+
+    fn flush(&mut self) {
+        if let Some(block) = self.current.take()
+            && (!block.spans.is_empty() || !matches!(block.kind, Kind::Paragraph))
+        {
+            self.blocks.push(block);
+        }
+    }
+
+    fn start(&mut self, kind: Kind) {
+        self.flush();
+        self.current =
+            Some(Block { kind, spans: Vec::new(), depth: self.depth(), quote: self.quote });
+    }
+
+    /// Text outside any block starts one: in a list, the item's.
+    fn ensure_block(&mut self) {
+        if self.current.is_some() {
+            return;
+        }
+        let kind = if self.lists.is_empty() {
+            Kind::Paragraph
+        } else {
+            Kind::Item(self.pending.take().unwrap_or(Marker::None))
+        };
+        self.start(kind);
+    }
+
+    fn text(&mut self, text: &str) {
+        if let Some(code) = &mut self.code {
+            code.push_str(text);
+            return;
+        }
+        let span = Span { text: text.to_owned(), style: self.style, link: self.link };
+        if let Some(rows) = &mut self.table {
+            if let Some(cell) = rows.last_mut().and_then(|row| row.last_mut()) {
+                push_span(cell, span);
+            }
+            return;
+        }
+        self.ensure_block();
+        if let Some(block) = &mut self.current {
+            push_span(&mut block.spans, span);
+        }
+    }
+
+    fn update_style(&mut self) {
+        self.style.bold = self.bold > 0;
+        self.style.italic = self.italic > 0;
+        self.style.muted = self.in_image;
+    }
+
+    fn event(&mut self, event: Event<'_>) {
+        match event {
+            Event::Start(tag) => self.open(tag),
+            Event::End(tag) => self.close(tag),
+            Event::Text(text) => self.text(&text),
+            Event::Code(text) => {
+                self.style.code = true;
+                self.text(&text);
+                self.style.code = false;
+            }
+            Event::SoftBreak => self.text(" "),
+            Event::HardBreak => self.text("\n"),
+            Event::Rule => {
+                self.start(Kind::Rule);
+                self.flush();
+            }
+            Event::TaskListMarker(done) => match &mut self.current {
+                Some(Block { kind: Kind::Item(marker), .. }) => *marker = Marker::Task(done),
+                _ => self.pending = Some(Marker::Task(done)),
+            },
+            _ => {}
+        }
+    }
+
+    fn open(&mut self, tag: Tag<'_>) {
+        match tag {
+            Tag::Paragraph => {
+                if self.table.is_none() {
+                    let kind = match self.pending.take() {
+                        Some(marker) => Kind::Item(marker),
+                        None if !self.lists.is_empty() => Kind::Item(Marker::None),
+                        None => Kind::Paragraph,
+                    };
+                    self.start(kind);
+                }
+            }
+            Tag::Heading { level, .. } => self.start(Kind::Heading(heading_level(level))),
+            Tag::BlockQuote(_) => {
+                self.flush();
+                self.quote += 1;
+            }
+            // Indented and fenced blocks show the same.
+            Tag::CodeBlock(_) => {
+                self.flush();
+                self.code = Some(String::new());
+            }
+            Tag::List(start) => {
+                self.flush();
+                self.lists.push(start);
+            }
+            Tag::Item => {
+                self.flush();
+                let marker = match self.lists.last_mut() {
+                    Some(Some(next)) => {
+                        let number = *next;
+                        *next += 1;
+                        Marker::Number(number)
+                    }
+                    _ => Marker::Bullet,
+                };
+                self.pending = Some(marker);
+            }
+            Tag::Table(_) => {
+                self.flush();
+                self.table = Some(Vec::new());
+            }
+            Tag::TableHead | Tag::TableRow => {
+                if let Some(rows) = &mut self.table {
+                    rows.push(Vec::new());
+                }
+            }
+            Tag::TableCell => {
+                if let Some(row) = self.table.as_mut().and_then(|rows| rows.last_mut()) {
+                    row.push(Vec::new());
+                }
+            }
+            Tag::Emphasis => {
+                self.italic += 1;
+                self.update_style();
+            }
+            Tag::Strong => {
+                self.bold += 1;
+                self.update_style();
+            }
+            Tag::Strikethrough => self.style.strike = true,
+            Tag::Link { dest_url, .. } => {
+                self.links.push(dest_url.into_string());
+                self.link = Some(self.links.len() - 1);
+            }
+            Tag::Image { .. } => {
+                self.in_image = true;
+                self.update_style();
+                self.text("[");
+            }
+            _ => {}
+        }
+    }
+
+    fn close(&mut self, tag: TagEnd) {
+        match tag {
+            TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::Item => self.flush(),
+            TagEnd::BlockQuote(_) => {
+                self.flush();
+                self.quote = self.quote.saturating_sub(1);
+            }
+            TagEnd::CodeBlock => {
+                let code = self.code.take().unwrap_or_default();
+                let lines = code.strip_suffix('\n').unwrap_or(&code).lines().map(str::to_owned);
+                self.start(Kind::Code(lines.collect()));
+                self.flush();
+            }
+            TagEnd::List(_) => {
+                self.flush();
+                self.lists.pop();
+                self.pending = None;
+            }
+            TagEnd::Table => {
+                let rows = self.table.take().unwrap_or_default();
+                self.start(Kind::Table(rows));
+                self.flush();
+            }
+            TagEnd::Emphasis => {
+                self.italic = self.italic.saturating_sub(1);
+                self.update_style();
+            }
+            TagEnd::Strong => {
+                self.bold = self.bold.saturating_sub(1);
+                self.update_style();
+            }
+            TagEnd::Strikethrough => self.style.strike = false,
+            TagEnd::Link => self.link = None,
+            TagEnd::Image => {
+                self.text("]");
+                self.in_image = false;
+                self.update_style();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Adds `span`, joined to the last one when they look the same.
+fn push_span(spans: &mut Vec<Span>, span: Span) {
+    match spans.last_mut() {
+        Some(last) if last.style == span.style && last.link == span.link => {
+            last.text.push_str(&span.text);
+        }
+        _ => spans.push(span),
+    }
+}
+
+fn heading_level(level: HeadingLevel) -> u8 {
+    match level {
+        HeadingLevel::H1 => 1,
+        HeadingLevel::H2 => 2,
+        HeadingLevel::H3 => 3,
+        HeadingLevel::H4 => 4,
+        HeadingLevel::H5 => 5,
+        HeadingLevel::H6 => 6,
+    }
+}
+
+// --- Drawing ---------------------------------------------------------------
+
+/// What the last drawing found out: how tall everything is, where the
+/// links and headings ended up.
+#[derive(Debug, Clone, Default)]
+pub struct Painted {
+    /// Height of the whole document.
+    pub height: f32,
+    /// Height of the visible part.
+    pub view: f32,
+    /// Each link's box on screen and its index in [`Markdown::links`].
+    pub links: Vec<(Rect, usize)>,
+    /// Each heading's anchor and its top, from the document's top.
+    pub anchors: Vec<(String, f32)>,
+}
+
+/// One word (with the spaces after it) ready to place.
+struct Token<'a> {
+    text: &'a str,
+    span: &'a Span,
+    style: TextStyle,
+    /// Width with and without the trailing spaces.
+    width: f32,
+    word_width: f32,
+    /// The span ends with it: its background stops at the word.
+    span_end: bool,
+}
+
+/// Draws `md` in `area` scrolled down by `scroll` pixels, under `title`
+/// (the file's folder and name) when given.
+pub fn paint(
+    p: &mut Painter<'_>,
+    theme: &Theme,
+    md: &Markdown,
+    area: Rect,
+    scroll: f32,
+    scale: f32,
+    title: Option<(&str, &str)>,
+) -> Painted {
+    let s = |v: f32| (v * scale).round();
+    let room = (area.w - 2.0 * s(PAD)).min(s(MAX_WIDTH)).max(s(40.0));
+    let left = area.x + s(PAD);
+    let mut painted = Painted { view: area.h, ..Painted::default() };
+    let mut y = s(PAD) * 0.6;
+    let mut ctx = Ctx { theme, area, scroll, scale, links: Vec::new() };
+
+    // Like Warp: where the file is, small, then its name, above the text.
+    if let Some((folder, name)) = title {
+        let small = TextStyle { font: FontKind::Ui, size: s(12.0), color: theme.muted };
+        ctx.text_clipped(p, left, y, folder, small, room);
+        y += (small.size * LINE_SPACING).round();
+        let big = TextStyle { font: FontKind::UiBold, size: s(17.0), color: theme.muted };
+        ctx.text_clipped(p, left, y, name, big, room);
+        y += (big.size * LINE_SPACING).round() + s(BLOCK_GAP);
+    }
+
+    for (i, block) in md.blocks.iter().enumerate() {
+        let quote_x = f32::from(block.quote) * s(QUOTE_INDENT);
+        let list_x = f32::from(block.depth.saturating_sub(1)) * s(LIST_INDENT)
+            + if block.depth > 0 { s(LIST_INDENT) } else { 0.0 };
+        let x = left + quote_x + list_x;
+        let width = (room - quote_x - list_x).max(s(40.0));
+        let top = y;
+        let gap_after = s(BLOCK_GAP);
+        let base = TextStyle {
+            font: FontKind::Ui,
+            size: s(TEXT_SIZE),
+            color: if block.quote > 0 { theme.muted } else { theme.foreground },
+        };
+
+        match &block.kind {
+            Kind::Heading(level) => {
+                let size = s(HEADING_SIZES[usize::from(level.saturating_sub(1)).min(5)]);
+                if i > 0 {
+                    y += s(8.0);
+                }
+                painted.anchors.push((slug(&Markdown::block_text(block)), y));
+                let style = TextStyle { font: FontKind::UiBold, size, ..base };
+                y = ctx.flow(p, &block.spans, style, x, y, width);
+                if *level <= 2 {
+                    y += s(6.0);
+                    ctx.rect(p, left, y, room, 1.0, theme.border, 1.0);
+                    y += s(4.0);
+                }
+            }
+            Kind::Paragraph => y = ctx.flow(p, &block.spans, base, x, y, width),
+            Kind::Item(marker) => {
+                let line_h = (base.size * LINE_SPACING).round();
+                let mark_y = y + ((line_h - p.line_height(base)) / 2.0).round();
+                let mark_right = x - s(8.0);
+                match marker {
+                    Marker::None => {}
+                    Marker::Bullet => {
+                        let dot = if block.depth % 2 == 1 { "•" } else { "◦" };
+                        let w = p.measure(dot, base);
+                        ctx.text(
+                            p,
+                            mark_right - w,
+                            mark_y,
+                            dot,
+                            TextStyle { color: theme.muted, ..base },
+                        );
+                    }
+                    Marker::Number(n) => {
+                        let label = format!("{n}.");
+                        let w = p.measure(&label, base);
+                        ctx.text(
+                            p,
+                            mark_right - w,
+                            mark_y,
+                            &label,
+                            TextStyle { color: theme.muted, ..base },
+                        );
+                    }
+                    Marker::Task(done) => {
+                        let size = s(13.0);
+                        let bx = mark_right - size;
+                        let by = y + ((line_h - size) / 2.0).round();
+                        if *done {
+                            ctx.rounded(
+                                p,
+                                Rect::new(bx, by, size, size),
+                                s(3.0),
+                                theme.accent,
+                                1.0,
+                            );
+                            let check = TextStyle {
+                                font: FontKind::UiBold,
+                                size: s(11.0),
+                                color: theme.background,
+                            };
+                            let w = p.measure("✓", check);
+                            let cy = by + ((size - p.line_height(check)) / 2.0).round();
+                            ctx.text(p, bx + ((size - w) / 2.0).round(), cy, "✓", check);
+                        } else {
+                            ctx.rounded(p, Rect::new(bx, by, size, size), s(3.0), theme.muted, 1.0);
+                            let inner = Rect::new(bx + 1.5, by + 1.5, size - 3.0, size - 3.0);
+                            ctx.rounded(p, inner, s(2.0), theme.background, 1.0);
+                        }
+                    }
+                }
+                y = ctx.flow(p, &block.spans, base, x, y, width);
+                // Items of one list sit close together.
+                let next_is_item = md.blocks.get(i + 1).is_some_and(|b| b.depth > 0);
+                if next_is_item {
+                    y -= gap_after - s(4.0);
+                }
+            }
+            Kind::Code(lines) => {
+                let mono =
+                    TextStyle { font: FontKind::Mono, size: s(CODE_SIZE), color: theme.foreground };
+                let line_h = (mono.size * 1.5).round();
+                let h = lines.len().max(1) as f32 * line_h + 2.0 * s(CODE_PAD);
+                ctx.rounded(p, Rect::new(x, y, width, h), s(6.0), theme.surface, 0.8);
+                let mut ly = y + s(CODE_PAD);
+                for line in lines {
+                    let dy = ((line_h - p.line_height(mono)) / 2.0).round();
+                    let text = line.replace('\t', "    ");
+                    ctx.text_clipped(
+                        p,
+                        x + s(CODE_PAD),
+                        ly + dy,
+                        &text,
+                        mono,
+                        width - 2.0 * s(CODE_PAD),
+                    );
+                    ly += line_h;
+                }
+                y += h;
+            }
+            Kind::Rule => {
+                y += s(4.0);
+                ctx.rect(p, x, y, width, s(2.0).max(1.0), theme.border, 1.0);
+                y += s(6.0);
+            }
+            Kind::Table(rows) => y = ctx.table(p, rows, base, x, y, width),
+        }
+
+        // Quotes: a bar at the left of their blocks.
+        if block.quote > 0 {
+            for q in 0..block.quote {
+                let bar_x = left + f32::from(q) * s(QUOTE_INDENT);
+                ctx.rect(
+                    p,
+                    bar_x,
+                    top,
+                    s(3.0),
+                    y - top,
+                    theme.border.mix(theme.foreground, 0.15),
+                    1.0,
+                );
+            }
+        }
+        y += gap_after;
+    }
+    painted.height = y + s(PAD);
+    painted.links = ctx.links;
+    painted
+}
+
+/// Drawing state: where the view is, for skipping and clipping.
+struct Ctx<'t> {
+    theme: &'t Theme,
+    area: Rect,
+    scroll: f32,
+    scale: f32,
+    links: Vec<(Rect, usize)>,
+}
+
+impl Ctx<'_> {
+    fn s(&self, v: f32) -> f32 {
+        (v * self.scale).round()
+    }
+
+    /// Screen y of document y `y`.
+    fn screen_y(&self, y: f32) -> f32 {
+        self.area.y + y - self.scroll
+    }
+
+    /// Whether a line from document `y`, `h` tall, is fully in view (text
+    /// cannot be clipped, so partly visible lines are left out).
+    fn line_visible(&self, y: f32, h: f32) -> bool {
+        let top = self.screen_y(y);
+        top >= self.area.y && top + h <= self.area.y + self.area.h
+    }
+
+    fn text(&self, p: &mut Painter<'_>, x: f32, y: f32, text: &str, style: TextStyle) {
+        self.text_clipped(p, x, y, text, style, f32::INFINITY);
+    }
+
+    fn text_clipped(
+        &self,
+        p: &mut Painter<'_>,
+        x: f32,
+        y: f32,
+        text: &str,
+        style: TextStyle,
+        w: f32,
+    ) {
+        let h = p.line_height(style);
+        if self.line_visible(y, h) {
+            p.text_clipped(x, self.screen_y(y), text, style, w);
+        }
+    }
+
+    /// A box at document coordinates, cut to the view.
+    fn rounded(&self, p: &mut Painter<'_>, rect: Rect, radius: f32, color: Rgb, alpha: f32) {
+        let top = self.screen_y(rect.y);
+        let y0 = top.max(self.area.y);
+        let y1 = (top + rect.h).min(self.area.y + self.area.h);
+        if y1 > y0 {
+            let h = y1 - y0;
+            p.rounded_rect(Rect::new(rect.x, y0, rect.w, h), radius.min(h / 2.0), color, alpha);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rect(&self, p: &mut Painter<'_>, x: f32, y: f32, w: f32, h: f32, color: Rgb, alpha: f32) {
+        self.rounded(p, Rect::new(x, y, w, h), 0.0, color, alpha);
+    }
+
+    /// Lays `spans` out from `(x, y)` wrapping at `width`; returns the y
+    /// below them.
+    fn flow(
+        &mut self,
+        p: &mut Painter<'_>,
+        spans: &[Span],
+        base: TextStyle,
+        x: f32,
+        y: f32,
+        width: f32,
+    ) -> f32 {
+        let tokens = tokenize(p, spans, base, self.theme);
+        // Lines of (x offset, token).
+        let mut lines: Vec<Vec<(f32, &Token<'_>)>> = vec![Vec::new()];
+        let mut pen = 0.0;
+        for token in &tokens {
+            if token.text == "\n" {
+                lines.push(Vec::new());
+                pen = 0.0;
+                continue;
+            }
+            if pen > 0.0 && pen + token.word_width > width {
+                lines.push(Vec::new());
+                pen = 0.0;
+            }
+            // No spaces at the start of a wrapped line.
+            if pen == 0.0 && token.text.trim().is_empty() {
+                continue;
+            }
+            lines.last_mut().expect("a line").push((pen, token));
+            pen += token.width;
+        }
+
+        let base_h = (base.size * LINE_SPACING).round();
+        let mut ly = y;
+        for line in &lines {
+            let line_h = line
+                .iter()
+                .map(|(_, t)| (t.style.size * LINE_SPACING).round())
+                .fold(base_h, f32::max);
+            for &(offset, token) in line {
+                let sx = x + offset;
+                let text_h = p.line_height(token.style);
+                let ty = ly + ((line_h - text_h) / 2.0).round();
+                let shown_w = if token.span_end { token.word_width } else { token.width };
+                if token.span.style.code {
+                    let pad = self.s(3.0);
+                    let bg = Rect::new(
+                        sx - pad,
+                        ty - self.s(1.0),
+                        shown_w + 2.0 * pad,
+                        text_h + self.s(2.0),
+                    );
+                    self.rounded(p, bg, self.s(3.0), self.theme.surface, 1.0);
+                }
+                self.text(p, sx, ty, token.text, token.style);
+                if token.span.link.is_some() {
+                    let under = ty + text_h - self.s(2.0);
+                    self.rect(p, sx, under, token.word_width, 1.0, token.style.color, 0.6);
+                }
+                if token.span.style.strike {
+                    let mid = ty + (text_h / 2.0).round();
+                    self.rect(p, sx, mid, token.word_width, 1.0, token.style.color, 1.0);
+                }
+                if let Some(link) = token.span.link
+                    && self.line_visible(ly, line_h)
+                {
+                    let hit = Rect::new(sx, self.screen_y(ly), shown_w, line_h);
+                    self.links.push((hit, link));
+                }
+            }
+            ly += line_h;
+        }
+        ly
+    }
+
+    /// A table: columns as wide as their widest cell, narrowed together
+    /// when they do not fit.
+    fn table(
+        &mut self,
+        p: &mut Painter<'_>,
+        rows: &[Vec<Vec<Span>>],
+        base: TextStyle,
+        x: f32,
+        y: f32,
+        width: f32,
+    ) -> f32 {
+        let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+        if cols == 0 {
+            return y;
+        }
+        let pad = self.s(CELL_PAD);
+        let header = TextStyle { font: FontKind::UiBold, ..base };
+        let mut col_w = vec![0.0_f32; cols];
+        for (r, row) in rows.iter().enumerate() {
+            let style = if r == 0 { header } else { base };
+            for (c, cell) in row.iter().enumerate() {
+                let w: f32 =
+                    cell.iter().map(|s| p.measure(&s.text, span_style(s, style, self.theme))).sum();
+                col_w[c] = col_w[c].max(w + 2.0 * pad);
+            }
+        }
+        let total: f32 = col_w.iter().sum();
+        if total > width {
+            for w in &mut col_w {
+                *w = (*w * width / total).floor();
+            }
+        }
+        let table_w: f32 = col_w.iter().sum();
+        let row_h = (base.size * LINE_SPACING).round() + self.s(10.0);
+        let line = self.theme.border;
+
+        for (r, row) in rows.iter().enumerate() {
+            let ry = y + r as f32 * row_h;
+            let style = if r == 0 { header } else { base };
+            if r == 0 {
+                self.rect(p, x, ry, table_w, row_h, self.theme.surface, 0.6);
+            }
+            let mut cx = x;
+            for (c, w) in col_w.iter().enumerate() {
+                if let Some(cell) = row.get(c) {
+                    let mut tx = cx + pad;
+                    let right = cx + w - pad;
+                    for span in cell {
+                        let st = span_style(span, style, self.theme);
+                        let ty = ry + ((row_h - p.line_height(st)) / 2.0).round();
+                        let room = (right - tx).max(0.0);
+                        if room <= 0.0 {
+                            break;
+                        }
+                        let drawn = p.measure(&span.text, st).min(room);
+                        self.text_clipped(p, tx, ty, &span.text, st, room);
+                        tx += drawn;
+                    }
+                }
+                cx += w;
+            }
+            self.rect(p, x, ry + row_h - 1.0, table_w, 1.0, line, 1.0);
+        }
+        let h = rows.len() as f32 * row_h;
+        // The frame and the lines between columns.
+        self.rect(p, x, y, table_w, 1.0, line, 1.0);
+        let mut cx = x;
+        self.rect(p, cx, y, 1.0, h, line, 1.0);
+        for w in &col_w {
+            cx += w;
+            self.rect(p, cx - 1.0, y, 1.0, h, line, 1.0);
+        }
+        y + h
+    }
+}
+
+/// How a span looks on top of the block's `base` style.
+fn span_style(span: &Span, base: TextStyle, theme: &Theme) -> TextStyle {
+    let style = span.style;
+    let font = if style.code {
+        FontKind::Mono
+    } else if style.bold || base.font == FontKind::UiBold {
+        FontKind::UiBold
+    } else if style.italic {
+        FontKind::UiItalic
+    } else {
+        base.font
+    };
+    let size = if style.code { (base.size * 0.88).round() } else { base.size };
+    let color = if span.link.is_some() {
+        theme.accent
+    } else if style.muted {
+        theme.muted
+    } else {
+        base.color
+    };
+    TextStyle { font, size, color }
+}
+
+/// Splits spans into words, each with the spaces after it; a line break
+/// is a token of its own.
+fn tokenize<'a>(
+    p: &mut Painter<'_>,
+    spans: &'a [Span],
+    base: TextStyle,
+    theme: &Theme,
+) -> Vec<Token<'a>> {
+    let mut tokens = Vec::new();
+    for span in spans {
+        let style = span_style(span, base, theme);
+        let first = tokens.len();
+        for (i, part) in span.text.split('\n').enumerate() {
+            if i > 0 {
+                tokens.push(Token {
+                    text: "\n",
+                    span,
+                    style,
+                    width: 0.0,
+                    word_width: 0.0,
+                    span_end: false,
+                });
+            }
+            let mut rest = part;
+            while !rest.is_empty() {
+                let word_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                let after = rest[word_end..]
+                    .find(|c: char| !c.is_whitespace())
+                    .map_or(rest.len(), |n| word_end + n);
+                let text = &rest[..after];
+                let word_width = p.measure(&rest[..word_end], style);
+                let width = p.measure(text, style);
+                tokens.push(Token { text, span, style, width, word_width, span_end: false });
+                rest = &rest[after..];
+            }
+        }
+        if let Some(last) = tokens.get_mut(first..).and_then(<[Token<'_>]>::last_mut) {
+            last.span_end = true;
+        }
+    }
+    tokens
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds(md: &Markdown) -> Vec<Kind> {
+        md.blocks.iter().map(|b| b.kind.clone()).collect()
+    }
+
+    #[test]
+    fn headings_paragraphs_and_inline_styles() {
+        let md = parse("# Title\n\nSome **bold** and *it* and `code`.\n");
+        assert_eq!(kinds(&md), vec![Kind::Heading(1), Kind::Paragraph]);
+        let spans = &md.blocks[1].spans;
+        let texts: Vec<&str> = spans.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(texts, ["Some ", "bold", " and ", "it", " and ", "code", "."]);
+        assert!(spans[1].style.bold && spans[3].style.italic && spans[5].style.code);
+    }
+
+    #[test]
+    fn lists_numbers_tasks_and_nesting() {
+        let md = parse("- a\n  - b\n- [x] done\n\n3. three\n4. four\n");
+        let items: Vec<(Kind, u8)> = md.blocks.iter().map(|b| (b.kind.clone(), b.depth)).collect();
+        assert_eq!(
+            items,
+            vec![
+                (Kind::Item(Marker::Bullet), 1),
+                (Kind::Item(Marker::Bullet), 2),
+                (Kind::Item(Marker::Task(true)), 1),
+                (Kind::Item(Marker::Number(3)), 1),
+                (Kind::Item(Marker::Number(4)), 1),
+            ]
+        );
+        assert_eq!(md.blocks[2].spans[0].text, "done");
+    }
+
+    #[test]
+    fn code_quotes_rules_tables_and_links() {
+        let text = "```rust\nfn main() {}\n```\n\n> quoted\n\n---\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nSee [docs](docs/A.md).\n";
+        let md = parse(text);
+        assert_eq!(md.blocks[0].kind, Kind::Code(vec!["fn main() {}".into()]));
+        assert_eq!((md.blocks[1].kind.clone(), md.blocks[1].quote), (Kind::Paragraph, 1));
+        assert_eq!(md.blocks[2].kind, Kind::Rule);
+        let Kind::Table(rows) = &md.blocks[3].kind else { panic!("table") };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1][1][0].text, "2");
+        assert_eq!(md.links, ["docs/A.md"]);
+        assert_eq!(md.blocks[4].spans[1].link, Some(0));
+    }
+
+    #[test]
+    fn images_show_their_description_and_html_is_left_out() {
+        let md = parse("<p align=\"center\">x</p>\n\n![the logo](logo.png)\n");
+        let last = md.blocks.last().expect("a block");
+        assert_eq!(Markdown::block_text(last), "[the logo]");
+        assert!(last.spans.iter().all(|s| s.style.muted));
+    }
+
+    #[test]
+    fn heading_anchors_like_github() {
+        assert_eq!(slug("Hello, World!"), "hello-world");
+        assert_eq!(slug("Atajos de teclado"), "atajos-de-teclado");
+        assert_eq!(slug("F1 — Núcleo"), "f1--núcleo");
+    }
+}

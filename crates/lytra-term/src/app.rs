@@ -155,29 +155,72 @@ impl Pane {
     }
 }
 
+/// The panels at the right of a tab: files to edit, and Markdown shown
+/// formatted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    Editor,
+    Markdown,
+}
+
+impl Panel {
+    const ALL: [Self; 2] = [Self::Editor, Self::Markdown];
+
+    /// Markdown files open formatted, in their own panel.
+    fn for_path(path: &Path) -> Self {
+        if crate::icons::is_markdown(path) { Self::Markdown } else { Self::Editor }
+    }
+
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
 #[derive(Debug)]
 struct Tab {
     panes: Panes<Pane>,
-    /// The files opened from the sidebar, at the right; none: no panel.
-    files: Files,
+    /// The files opened from the sidebar, at the right, by [`Panel`]; a
+    /// panel with no files does not show.
+    panels: [Files; 2],
 }
 
 impl Tab {
+    fn new(panes: Panes<Pane>) -> Self {
+        Self { panes, panels: [Files::default(), Files::markdown()] }
+    }
+
     /// The tab shows the title of its focused pane.
     fn title(&self) -> &str {
         self.panes.focused().title()
     }
 
-    /// Where the panes go and where the file panel goes, when it has files,
-    /// in `content`: the panel takes the right side.
-    fn areas(&self, content: Rect, gap: f32) -> (Rect, Option<Rect>) {
-        if self.files.is_empty() {
-            return (content, None);
+    fn panel(&self, panel: Panel) -> &Files {
+        &self.panels[panel.index()]
+    }
+
+    fn panel_mut(&mut self, panel: Panel) -> &mut Files {
+        &mut self.panels[panel.index()]
+    }
+
+    /// Where the panes go and where each panel goes, when it has files, in
+    /// `content`: the panels take the right side, Markdown at the edge.
+    fn areas(&self, content: Rect, gap: f32) -> (Rect, [Option<Rect>; 2]) {
+        let shown: Vec<Panel> =
+            Panel::ALL.into_iter().filter(|&p| !self.panel(p).is_empty()).collect();
+        let mut areas = [None, None];
+        if shown.is_empty() {
+            return (content, areas);
         }
-        let viewer_w = (content.w * files::SHARE).round();
-        let panes = Rect { w: (content.w - viewer_w - gap).max(0.0), ..content };
-        let viewer = Rect { x: content.x + content.w - viewer_w, w: viewer_w, ..content };
-        (panes, Some(viewer))
+        let share = if shown.len() == 1 { files::SHARE } else { files::SHARE_BOTH };
+        let total = (content.w * share).round();
+        let each = ((total - gap * (shown.len() - 1) as f32) / shown.len() as f32).floor();
+        let panes = Rect { w: (content.w - total - gap).max(0.0), ..content };
+        let mut x = content.x + content.w - total;
+        for panel in shown {
+            areas[panel.index()] = Some(Rect { x, w: each, ..content });
+            x += each + gap;
+        }
+        (panes, areas)
     }
 }
 
@@ -187,11 +230,13 @@ impl Tab {
 enum Closing {
     File {
         tab: SessionId,
+        panel: Panel,
         path: PathBuf,
     },
-    /// The whole file panel of a tab.
+    /// A whole panel of a tab.
     Panel {
         tab: SessionId,
+        panel: Panel,
     },
     Pane {
         session: SessionId,
@@ -245,8 +290,8 @@ struct Mouse {
     pane_close_hover: Option<PaneId>,
     pane_close_pressed: Option<PaneId>,
     /// What of the file panel is under the pointer, and what was pressed.
-    files_hover: Option<FileHit>,
-    files_pressed: Option<FileHit>,
+    files_hover: Option<(Panel, FileHit)>,
+    files_pressed: Option<(Panel, FileHit)>,
     /// A drag selects text in the file panel.
     files_selecting: bool,
     /// Last click in the file panel's text, to tell double clicks.
@@ -281,8 +326,8 @@ pub struct App {
     sidebar: Sidebar,
     /// Last click on a sidebar row, to tell double clicks.
     sidebar_click: Option<(usize, Instant)>,
-    /// The keyboard goes to the file panel rather than the terminal.
-    files_focused: bool,
+    /// The panel that has the keyboard rather than the terminal.
+    files_focused: Option<Panel>,
     /// Why the last save failed, or that a file has unsaved changes.
     files_notice: Option<(&'static str, String)>,
     /// The question in the middle of the window, what it is about and at
@@ -326,7 +371,7 @@ impl App {
             history: History::load(),
             sidebar: Sidebar::default(),
             sidebar_click: None,
-            files_focused: false,
+            files_focused: None,
             files_notice: None,
             dialog: None,
             exit_requested: false,
@@ -533,7 +578,7 @@ impl App {
         let Some(ui) = &self.ui else { return Ok(()) };
         let layout = Layout::compute(ui.content, ui.cell, ui.frame);
         let pane = self.spawn_pane(layout)?;
-        self.tabs.open(Tab { panes: Panes::new(pane), files: Files::default() });
+        self.tabs.open(Tab::new(Panes::new(pane)));
         self.relayout();
         self.on_active_tab_changed();
         Ok(())
@@ -587,9 +632,9 @@ impl App {
     fn tabs_closing(&self, closing: &Closing) -> Vec<usize> {
         let tab = |session: &SessionId| self.find_session(*session).map(|(index, _)| index);
         match closing {
-            Closing::File { tab: s, .. } | Closing::Panel { tab: s } | Closing::Tab { tab: s } => {
-                tab(s).into_iter().collect()
-            }
+            Closing::File { tab: s, .. }
+            | Closing::Panel { tab: s, .. }
+            | Closing::Tab { tab: s } => tab(s).into_iter().collect(),
             // A pane takes the files with it only as the last of its tab.
             Closing::Pane { session } => tab(session)
                 .filter(|&index| self.tabs.get(index).is_some_and(|t| t.panes.len() == 1))
@@ -599,10 +644,22 @@ impl App {
         }
     }
 
+    /// The panels whose files close with `closing`: tab index and panel.
+    fn panels_closing(&self, closing: &Closing) -> Vec<(usize, Panel)> {
+        let tabs = self.tabs_closing(closing);
+        match closing {
+            Closing::File { panel, .. } | Closing::Panel { panel, .. } => {
+                tabs.into_iter().map(|tab| (tab, *panel)).collect()
+            }
+            _ => tabs.into_iter().flat_map(|tab| Panel::ALL.map(|p| (tab, p))).collect(),
+        }
+    }
+
     /// Names of the files with unsaved changes that `closing` would lose.
     fn unsaved_in(&self, closing: &Closing) -> Vec<String> {
-        let tabs = self.tabs_closing(closing);
-        let files = tabs.iter().filter_map(|&index| self.tabs.get(index)).map(|tab| &tab.files);
+        let panels = self.panels_closing(closing);
+        let files =
+            panels.iter().filter_map(|&(tab, panel)| Some(self.tabs.get(tab)?.panel(panel)));
         if let Closing::File { path, .. } = closing {
             return files
                 .filter_map(|f| f.doc(f.index_of(path)?))
@@ -672,13 +729,14 @@ impl App {
 
     /// Saves the files `closing` would lose.
     fn save_unsaved(&mut self, closing: &Closing) -> Result<(), String> {
-        for index in self.tabs_closing(closing) {
+        for (index, panel) in self.panels_closing(closing) {
             let Some(tab) = self.tabs.get_mut(index) else { continue };
+            let files = tab.panel_mut(panel);
             if let Closing::File { path, .. } = closing {
-                let Some(at) = tab.files.index_of(path) else { continue };
-                tab.files.save_at(at).map_err(|err| format!("{}: {err}", path.display()))?;
+                let Some(at) = files.index_of(path) else { continue };
+                files.save_at(at).map_err(|err| format!("{}: {err}", path.display()))?;
             } else {
-                tab.files.save_dirty()?;
+                files.save_dirty()?;
             }
         }
         Ok(())
@@ -687,21 +745,23 @@ impl App {
     /// Closes without asking.
     fn close_now(&mut self, closing: Closing) {
         match closing {
-            Closing::File { tab, path } => {
+            Closing::File { tab, panel, path } => {
                 let Some((index, _)) = self.find_session(tab) else { return };
                 let Some(tab) = self.tabs.get_mut(index) else { return };
-                if let Some(at) = tab.files.index_of(&path) {
-                    tab.files.close(at);
+                let files = tab.panel_mut(panel);
+                if let Some(at) = files.index_of(&path) {
+                    files.close(at);
                 }
-                if tab.files.is_empty() {
-                    self.files_panel_gone();
+                if files.is_empty() {
+                    self.panel_gone(panel);
                 }
             }
-            Closing::Panel { tab } => {
+            Closing::Panel { tab, panel } => {
                 let Some((index, _)) = self.find_session(tab) else { return };
                 let Some(tab) = self.tabs.get_mut(index) else { return };
-                tab.files = Files::default();
-                self.files_panel_gone();
+                *tab.panel_mut(panel) =
+                    if panel == Panel::Markdown { Files::markdown() } else { Files::default() };
+                self.panel_gone(panel);
             }
             Closing::Pane { session } => {
                 let Some((index, pane)) = self.find_session(session) else { return };
@@ -733,19 +793,19 @@ impl App {
         if self.tabs.is_empty() {
             self.exit_requested = true;
         } else {
-            self.files_focused = false;
+            self.files_focused = None;
             self.relayout();
             self.on_active_tab_changed();
         }
     }
 
-    /// A file panel closed: the keyboard goes back to the terminal and the
-    /// panes take the room.
-    fn files_panel_gone(&mut self) {
-        if self.tabs.active().is_some_and(|tab| tab.files.is_empty()) {
-            self.files_focused = false;
-            self.mouse.files_hover = None;
+    /// A panel closed: the keyboard goes back to the terminal and the panes
+    /// take the room.
+    fn panel_gone(&mut self, panel: Panel) {
+        if self.files_focused == Some(panel) {
+            self.files_focused = None;
         }
+        self.mouse.files_hover = None;
         self.files_notice = None;
         self.relayout();
     }
@@ -959,7 +1019,7 @@ impl App {
                     spans,
                     suggestion,
                     loading: pane.loading_message(),
-                    cursor_visible: is_focused && cursor_visible && !self.files_focused,
+                    cursor_visible: is_focused && cursor_visible && self.files_focused.is_none(),
                     close_hovered: self.mouse.pane_close_hover == Some(id),
                 });
             }
@@ -984,11 +1044,22 @@ impl App {
         let sidebar = &self.sidebar;
         let sidebar_area = (sidebar.open && content.x > 0.0)
             .then(|| Rect::new(0.0, content.y, content.x, content.h));
-        // The file panel of the active tab, in the terminal font.
-        let files = self.tabs.active().and_then(|tab| {
-            let area = tab.areas(content, ui.gap).1?;
-            Some((&tab.files, area, tab.files.layout(area, scale, ui.cell)))
-        });
+        // The panels of the active tab, in the terminal font.
+        let panels: Vec<(Panel, &Files, Rect, files::Layout)> = self
+            .tabs
+            .active()
+            .map(|tab| {
+                let areas = tab.areas(content, ui.gap).1;
+                Panel::ALL
+                    .into_iter()
+                    .filter_map(|panel| {
+                        let area = areas[panel.index()]?;
+                        let files = tab.panel(panel);
+                        Some((panel, files, area, files.layout(area, scale, ui.cell)))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let mono = TextStyle {
             font: FontKind::Mono,
             size: self.font_size * scale * 96.0 / 72.0,
@@ -1006,18 +1077,19 @@ impl App {
             if let Some(area) = sidebar_area {
                 sidebar.paint(p, theme, area, scale);
             }
-            if let Some((files, area, layout)) = &files {
+            for (panel, files, area, layout) in &panels {
                 // The line between the panes and the panel.
                 p.rect(area.x - ui_gap, area.y, ui_gap, area.h, theme.border);
+                let hover = files_hover.filter(|(on, _)| on == panel).map(|(_, hit)| hit);
                 files.paint(
                     p,
                     theme,
                     layout,
                     scale,
                     mono,
-                    files_focused,
+                    files_focused == Some(*panel),
                     cursor_visible,
-                    files_hover,
+                    hover,
                 );
             }
             for frame in &panes {
@@ -1031,6 +1103,11 @@ impl App {
                 if dim && !frame.focused {
                     p.rounded_rect(frame.pane.layout.pane, 0.0, theme.background, UNFOCUSED_DIM);
                 }
+            }
+            // The bubble over a file tab, above everything but notices.
+            for (panel, files, _, layout) in &panels {
+                let hover = files_hover.filter(|(on, _)| on == panel).map(|(_, hit)| hit);
+                files.paint_tooltip(p, theme, layout, scale, hover);
             }
             if let Some(error) = config_error {
                 chrome::paint_notice(p, theme, content, scale, "Settings not applied", error);
@@ -1273,7 +1350,9 @@ impl App {
         self.saw_prompt = at_prompt;
         let mut redraw = false;
         if finished && let Some(tab) = self.tabs.active_mut() {
-            redraw |= tab.files.reload_clean();
+            for files in &mut tab.panels {
+                redraw |= files.reload_clean();
+            }
         }
         if self.sidebar.open {
             let moved = self.focused_folder().is_some_and(|root| self.sidebar.set_root(root));
@@ -1285,22 +1364,33 @@ impl App {
         redraw
     }
 
-    /// Where the active tab's file panel is, and how it is laid out, when it
+    /// Where `panel` of the active tab is, and how it is laid out, when it
     /// has files.
-    fn files_layout(&self) -> Option<(Rect, files::Layout)> {
+    fn panel_layout(&self, panel: Panel) -> Option<(Rect, files::Layout)> {
         let ui = self.ui.as_ref()?;
         let tab = self.tabs.active()?;
-        let area = tab.areas(ui.content, ui.gap).1?;
+        let area = tab.areas(ui.content, ui.gap).1[panel.index()]?;
         let scale = ui.window.scale_factor() as f32;
-        Some((area, tab.files.layout(area, scale, ui.cell)))
+        Some((area, tab.panel(panel).layout(area, scale, ui.cell)))
     }
 
-    /// Opens `path` in the active tab's file panel and gives it the keyboard.
+    /// The panel at `(x, y)`, if any, and its layout.
+    fn panel_at(&self, x: f32, y: f32) -> Option<(Panel, files::Layout)> {
+        Panel::ALL.into_iter().find_map(|panel| {
+            let (area, layout) = self.panel_layout(panel)?;
+            area.contains(x, y).then_some((panel, layout))
+        })
+    }
+
+    /// Opens `path` in the active tab, in the editor or, for Markdown,
+    /// formatted in its own panel, and gives that panel the keyboard.
     fn open_file(&mut self, path: &Path) {
+        let panel = Panel::for_path(path);
         let Some(tab) = self.tabs.active_mut() else { return };
-        let was_empty = tab.files.is_empty();
-        tab.files.open(path);
-        self.files_focused = true;
+        let files = tab.panel_mut(panel);
+        let was_empty = files.is_empty();
+        files.open(path);
+        self.files_focused = Some(panel);
         self.blink.reset(Instant::now());
         if was_empty {
             // The panes give it room.
@@ -1309,37 +1399,40 @@ impl App {
         self.request_redraw();
     }
 
-    /// Closes tab `index` of the file panel; with unsaved changes, after
-    /// asking.
-    fn close_file(&mut self, index: usize) {
+    /// Closes tab `index` of `panel`; with unsaved changes, after asking.
+    fn close_file(&mut self, panel: Panel, index: usize) {
         let Some(tab) = self.tab_session(self.tabs.active_index()) else { return };
-        let Some(doc) = self.tabs.active().and_then(|t| t.files.doc(index)) else { return };
+        let Some(doc) = self.tabs.active().and_then(|t| t.panel(panel).doc(index)) else {
+            return;
+        };
         let path = doc.path().to_owned();
-        self.request_close(Closing::File { tab, path }, Stage::Files);
+        self.request_close(Closing::File { tab, panel, path }, Stage::Files);
     }
 
-    /// The X of the whole panel; with unsaved changes, after asking.
-    fn close_files_panel(&mut self) {
+    /// The X of a whole panel; with unsaved changes, after asking.
+    fn close_panel(&mut self, panel: Panel) {
         let Some(tab) = self.tab_session(self.tabs.active_index()) else { return };
-        self.request_close(Closing::Panel { tab }, Stage::Files);
+        self.request_close(Closing::Panel { tab, panel }, Stage::Files);
     }
 
-    /// A key while the file panel has the keyboard. Returns whether it was
-    /// the panel's.
+    /// A key while a panel has the keyboard. Returns whether it was the
+    /// panel's.
     fn on_files_key(&mut self, key: files::DocKey) -> bool {
-        let Some((_, layout)) = self.files_layout() else { return false };
+        let Some(panel) = self.files_focused else { return false };
+        let Some((_, layout)) = self.panel_layout(panel) else { return false };
         let Some(tab) = self.tabs.active_mut() else { return false };
+        let files = tab.panel_mut(panel);
         self.blink.reset(Instant::now());
-        match tab.files.key(key, &layout) {
+        match files.key(key, &layout) {
             KeyResult::Done => {}
             KeyResult::Copy(text) => self.set_clipboard(text),
             KeyResult::Paste => {
                 let text = self.clipboard().and_then(|c| c.get_text().ok());
                 if let (Some(text), Some(tab)) = (text, self.tabs.active_mut()) {
-                    tab.files.paste(&text, &layout);
+                    tab.panel_mut(panel).paste(&text, &layout);
                 }
             }
-            KeyResult::Save => match tab.files.save() {
+            KeyResult::Save => match files.save() {
                 Ok(name) => {
                     log::info!("saved {name}");
                     self.files_notice = None;
@@ -1347,27 +1440,27 @@ impl App {
                 Err(err) => self.files_notice = Some(("File not saved", err.to_string())),
             },
             KeyResult::CloseDoc => {
-                let index = tab.files.active_index();
-                self.close_file(index);
+                let index = files.active_index();
+                self.close_file(panel, index);
             }
-            KeyResult::Leave => self.files_focused = false,
+            KeyResult::Leave => self.files_focused = None,
         }
         self.request_redraw();
         true
     }
 
-    /// A press of the left button in the file panel at `(x, y)`.
-    fn on_files_press(&mut self, x: f32, y: f32) {
-        let Some((_, layout)) = self.files_layout() else { return };
+    /// A press of the left button in `panel` at `(x, y)`.
+    fn on_files_press(&mut self, panel: Panel, layout: &files::Layout, x: f32, y: f32) {
         let shift = self.modifiers.shift_key();
         let Some(tab) = self.tabs.active_mut() else { return };
-        let hit = tab.files.hit(&layout, x, y);
-        self.files_focused = true;
+        let files = tab.panel_mut(panel);
+        let hit = files.hit(layout, x, y);
+        self.files_focused = Some(panel);
         self.blink.reset(Instant::now());
-        self.mouse.files_pressed = Some(hit);
+        self.mouse.files_pressed = Some((panel, hit));
         match hit {
             FileHit::Tab(index) => {
-                tab.files.select(index);
+                files.select(index);
                 self.files_notice = None;
             }
             FileHit::Text(pos) => {
@@ -1377,30 +1470,67 @@ impl App {
                     .files_click
                     .is_some_and(|(last, at)| last == pos && now - at < DOUBLE_CLICK);
                 if double {
-                    tab.files.select_word(pos);
+                    files.select_word(pos);
                     self.mouse.files_click = None;
                 } else {
-                    tab.files.click(pos, shift, &layout);
+                    files.click(pos, shift, layout);
                     self.mouse.files_click = Some((pos, now));
                     self.mouse.files_selecting = true;
                 }
             }
-            FileHit::CloseTab(_) | FileHit::ClosePanel | FileHit::Panel => {}
+            FileHit::CloseTab(_)
+            | FileHit::ClosePanel
+            | FileHit::Mode(_)
+            | FileHit::Link(_)
+            | FileHit::Panel => {}
         }
         self.request_redraw();
     }
 
-    /// The left button let go: the X buttons act if still under it.
+    /// The left button let go: buttons and links act if still under it.
     fn on_files_release(&mut self, x: f32, y: f32) {
         self.mouse.files_selecting = false;
-        let Some(pressed) = self.mouse.files_pressed.take() else { return };
-        let Some((_, layout)) = self.files_layout() else { return };
-        let Some(tab) = self.tabs.active() else { return };
-        let hit = tab.files.hit(&layout, x, y);
+        let Some((panel, pressed)) = self.mouse.files_pressed.take() else { return };
+        let Some((_, layout)) = self.panel_layout(panel) else { return };
+        let Some(tab) = self.tabs.active_mut() else { return };
+        let files = tab.panel_mut(panel);
+        let hit = files.hit(&layout, x, y);
         match (pressed, hit) {
-            (FileHit::CloseTab(a), FileHit::CloseTab(b)) if a == b => self.close_file(a),
-            (FileHit::ClosePanel, FileHit::ClosePanel) => self.close_files_panel(),
+            (FileHit::CloseTab(a), FileHit::CloseTab(b)) if a == b => self.close_file(panel, a),
+            (FileHit::ClosePanel, FileHit::ClosePanel) => self.close_panel(panel),
+            (FileHit::Mode(a), FileHit::Mode(b)) if a == b => {
+                files.set_rendered(a);
+                self.request_redraw();
+            }
+            (FileHit::Link(a), FileHit::Link(b)) if a == b => self.follow_link(panel, a),
             _ => {}
+        }
+    }
+
+    /// A click on link `index` of the formatted file in `panel`: a heading
+    /// of the same file scrolls there, a web address opens in the browser,
+    /// and a file next to it opens here.
+    fn follow_link(&mut self, panel: Panel, index: usize) {
+        let Some(tab) = self.tabs.active_mut() else { return };
+        let files = tab.panel_mut(panel);
+        let Some(target) = files.link(index).map(str::to_owned) else { return };
+        if let Some(anchor) = target.strip_prefix('#') {
+            files.scroll_to_anchor(anchor);
+            self.request_redraw();
+            return;
+        }
+        if crate::settings::is_web_address(&target) {
+            crate::settings::open_url(&target);
+            return;
+        }
+        let Some(folder) = files.active().and_then(|doc| doc.path().parent()) else { return };
+        let relative = target.split('#').next().unwrap_or_default().replace("%20", " ");
+        let path = folder.join(relative);
+        if path.is_file() {
+            self.open_file(&path);
+        } else {
+            self.files_notice = Some(("Link not found", target));
+            self.request_redraw();
         }
     }
 
@@ -1575,16 +1705,14 @@ impl App {
                             }
                             return;
                         }
-                        if let Some((area, _)) = self.files_layout()
-                            && area.contains(x, y)
-                        {
-                            self.on_files_press(x, y);
+                        if let Some((panel, layout)) = self.panel_at(x, y) {
+                            self.on_files_press(panel, &layout, x, y);
                             return;
                         }
                         // A click anywhere else gives the keyboard back to
                         // the terminal.
-                        if self.files_focused {
-                            self.files_focused = false;
+                        if self.files_focused.is_some() {
+                            self.files_focused = None;
                             self.request_redraw();
                         }
                         if let Some(id) = self.pane_close_at(x, y) {
@@ -1651,7 +1779,18 @@ impl App {
                 Some(ChromeHit::Tab(index) | ChromeHit::CloseTab(index)) => {
                     self.close_tab(index);
                 }
-                None => self.paste(),
+                // Like the terminal tabs: the wheel button closes a file's
+                // tab. Elsewhere in a panel it does nothing; on the
+                // terminal it pastes.
+                None => match self.panel_at(x, y) {
+                    Some((panel, layout)) => {
+                        let hit = self.tabs.active().map(|t| t.panel(panel).hit(&layout, x, y));
+                        if let Some(FileHit::Tab(index) | FileHit::CloseTab(index)) = hit {
+                            self.close_file(panel, index);
+                        }
+                    }
+                    None => self.paste(),
+                },
                 _ => {}
             },
             _ => {}
@@ -1702,15 +1841,16 @@ impl App {
             .then(|| self.geometry())
             .flatten()
             .and_then(|g| g.dividers.into_iter().find(|d| d.grabs(x, y, DIVIDER_SLOP * scale)));
-        let files_hit = self
-            .files_layout()
-            .filter(|(area, _)| resize.is_none() && area.contains(x, y))
-            .and_then(|(_, layout)| Some(self.tabs.active()?.files.hit(&layout, x, y)));
+        let files_hit =
+            self.panel_at(x, y).filter(|_| resize.is_none()).and_then(|(panel, layout)| {
+                Some((panel, self.tabs.active()?.panel(panel).hit(&layout, x, y)))
+            });
         let cursor = match (resize, divider) {
             (Some(direction), _) => resize_cursor(direction),
             (None, Some(d)) if d.axis == Axis::Row => CursorIcon::EwResize,
             (None, Some(_)) => CursorIcon::NsResize,
-            (None, None) if matches!(files_hit, Some(FileHit::Text(_))) => CursorIcon::Text,
+            (None, None) if matches!(files_hit, Some((_, FileHit::Text(_)))) => CursorIcon::Text,
+            (None, None) if matches!(files_hit, Some((_, FileHit::Link(_)))) => CursorIcon::Pointer,
             (None, None) => CursorIcon::Default,
         };
         if let Some(ui) = &self.ui
@@ -1732,17 +1872,19 @@ impl App {
             self.request_redraw();
         }
         // Only the buttons change when hovered: text under the pointer does not.
-        let files_hover = files_hit.filter(|hit| !matches!(hit, FileHit::Text(_) | FileHit::Panel));
+        let files_hover =
+            files_hit.filter(|(_, hit)| !matches!(hit, FileHit::Text(_) | FileHit::Panel));
         if files_hover != self.mouse.files_hover {
             self.mouse.files_hover = files_hover;
             self.request_redraw();
         }
         if self.mouse.files_selecting
-            && let Some((_, layout)) = self.files_layout()
+            && let Some(panel) = self.files_focused
+            && let Some((_, layout)) = self.panel_layout(panel)
             && let Some(tab) = self.tabs.active_mut()
-            && let Some(pos) = tab.files.pos_at(&layout, x, y)
+            && let Some(pos) = tab.panel(panel).pos_at(&layout, x, y)
         {
-            tab.files.click(pos, true, &layout);
+            tab.panel_mut(panel).click(pos, true, &layout);
             self.request_redraw();
         }
         let close_hover = self.pane_close_at(x, y);
@@ -1763,6 +1905,19 @@ impl App {
 
     fn on_mouse_wheel(&mut self, delta: MouseScrollDelta) {
         if self.dialog.is_some() {
+            return;
+        }
+        // Ctrl+wheel zooms, like Warp and browsers: one step a notch.
+        if self.modifiers.control_key() {
+            let up = match delta {
+                MouseScrollDelta::LineDelta(_, y) => y,
+                MouseScrollDelta::PixelDelta(p) => p.y as f32,
+            };
+            if up > 0.0 {
+                self.run_action(Action::FontBigger);
+            } else if up < 0.0 {
+                self.run_action(Action::FontSmaller);
+            }
             return;
         }
         let Some(ui) = &self.ui else { return };
@@ -1786,11 +1941,9 @@ impl App {
             self.request_redraw();
             return;
         }
-        if let Some((area, layout)) = self.files_layout()
-            && area.contains(x, y)
-        {
+        if let Some((panel, layout)) = self.panel_at(x, y) {
             if let Some(tab) = self.tabs.active_mut() {
-                tab.files.scroll(whole, &layout);
+                tab.panel_mut(panel).scroll(whole, &layout);
             }
             self.request_redraw();
             return;
@@ -1917,7 +2070,9 @@ impl ApplicationHandler<AppEvent> for App {
                 }
                 // The file panel has the keyboard: its keys first, then the
                 // app's shortcuts; nothing reaches the shell.
-                if self.files_focused && self.files_layout().is_some() {
+                if let Some(panel) = self.files_focused
+                    && self.panel_layout(panel).is_some()
+                {
                     let text = event.text.as_ref().map(|t| t.as_str());
                     if let Some(key) = keymap::doc_key(&event.logical_key, text, self.modifiers)
                         && self.on_files_key(key)
@@ -1972,7 +2127,8 @@ impl ApplicationHandler<AppEvent> for App {
         // while the shell starts (the cursor shows under the message).
         let now = Instant::now();
         let starting = self.focused_pane().is_some_and(|pane| !pane.ready);
-        let blinking = self.focused && (self.at_prompt() || starting || self.files_focused);
+        let blinking =
+            self.focused && (self.at_prompt() || starting || self.files_focused.is_some());
         if blinking && self.blink.visible(now) != self.cursor_shown {
             self.pacer.pending = true;
         }

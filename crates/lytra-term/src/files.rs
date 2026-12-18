@@ -5,6 +5,7 @@
 //! do are plain data and unit-tested; only [`Files::paint`] draws. The text
 //! itself is a [`Buffer`].
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use lytra_term_config::Theme;
@@ -13,6 +14,7 @@ use lytra_term_render::{FontKind, Painter, TextStyle};
 
 use crate::buffer::{self, Buffer, Motion, Pos};
 use crate::chrome;
+use crate::markdown::{self, Markdown, Painted};
 
 /// Files larger than this are not opened.
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -20,11 +22,20 @@ const MAX_BYTES: u64 = 4 * 1024 * 1024;
 const SNIFF_BYTES: usize = 8 * 1024;
 /// Share of the tab's width the panel takes.
 pub const SHARE: f32 = 0.5;
+/// Share the editor and Markdown panels take together, both open.
+pub const SHARE_BOTH: f32 = 0.62;
 /// Sizes in logical pixels (multiplied by the display scale).
 const TAB_MAX_WIDTH: f32 = 170.0;
-const TAB_MIN_WIDTH: f32 = 70.0;
+const TAB_MIN_WIDTH: f32 = 56.0;
 const TAB_CLOSE_WIDTH: f32 = 26.0;
 const PANEL_CLOSE_WIDTH: f32 = 34.0;
+const MODE_WIDTH: f32 = 70.0;
+/// Space above and below the tab pills, and between them.
+const TAB_INSET: f32 = 5.0;
+const TAB_GAP: f32 = 4.0;
+/// Rough width of a character of a tab name, to size the tab.
+const TAB_CHAR_WIDTH: f32 = 7.0;
+const MODE_HEIGHT: f32 = 22.0;
 const GUTTER_PAD: f32 = 12.0;
 const TEXT_PAD: f32 = 16.0;
 const TOP_PAD: f32 = 6.0;
@@ -42,6 +53,31 @@ pub struct Doc {
     scroll: usize,
     /// First column shown.
     hscroll: usize,
+    /// Shown formatted (Markdown in its panel); `None`: the text itself.
+    rendered: Option<Rendered>,
+}
+
+/// A Markdown file shown formatted.
+#[derive(Debug)]
+struct Rendered {
+    md: Markdown,
+    /// Pixels scrolled down.
+    scroll: f32,
+    /// What the last frame drew: heights, links, headings.
+    painted: RefCell<Painted>,
+}
+
+impl Rendered {
+    fn new(text: &str, scroll: f32) -> Self {
+        Self { md: markdown::parse(text), scroll, painted: RefCell::default() }
+    }
+
+    /// Scrolls by `dy` pixels (positive: down), within the document.
+    fn scroll_by(&mut self, dy: f32) {
+        let painted = self.painted.borrow();
+        let max = (painted.height - painted.view).max(0.0);
+        self.scroll = (self.scroll + dy).clamp(0.0, max);
+    }
 }
 
 #[derive(Debug)]
@@ -56,7 +92,14 @@ impl Doc {
         let name = path
             .file_name()
             .map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-        Self { path: path.to_owned(), name, content: load(path), scroll: 0, hscroll: 0 }
+        Self {
+            path: path.to_owned(),
+            name,
+            content: load(path),
+            scroll: 0,
+            hscroll: 0,
+            rendered: None,
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -85,6 +128,20 @@ impl Doc {
         }
     }
 
+    /// Shows the file formatted (`true`) or as text. Formatting reads the
+    /// text as it is now, saved or not.
+    fn set_rendered(&mut self, on: bool) {
+        let scroll = self.rendered.as_ref().map_or(0.0, |r| r.scroll);
+        self.rendered = match (on, self.buffer()) {
+            (true, Some(buffer)) => Some(Rendered::new(&buffer.to_text(), scroll)),
+            _ => None,
+        };
+    }
+
+    pub fn is_rendered(&self) -> bool {
+        self.rendered.is_some()
+    }
+
     fn line_count(&self) -> usize {
         self.buffer().map_or(0, |b| b.lines().len())
     }
@@ -110,6 +167,9 @@ impl Doc {
             buffer.set_cursor(cursor, false);
         }
         self.scroll = self.scroll.min(self.line_count().saturating_sub(1));
+        if self.rendered.is_some() {
+            self.set_rendered(true);
+        }
         true
     }
 }
@@ -158,6 +218,8 @@ pub struct Layout {
     pub header: Rect,
     /// Each tab and its X.
     pub tabs: Vec<(Rect, Rect)>,
+    /// The Markdown panel's switch: "Rendered" and "Raw".
+    pub modes: Option<[Rect; 2]>,
     pub panel_close: Rect,
     gutter_right: f32,
     text_x: f32,
@@ -176,7 +238,11 @@ pub enum Hit {
     Tab(usize),
     CloseTab(usize),
     ClosePanel,
+    /// The switch: `true` for "Rendered".
+    Mode(bool),
     Text(Pos),
+    /// A link of the formatted Markdown: its index.
+    Link(usize),
     /// The panel, nowhere in particular.
     Panel,
 }
@@ -185,9 +251,41 @@ pub enum Hit {
 pub struct Files {
     docs: Vec<Doc>,
     active: usize,
+    /// The Markdown panel: files open formatted, with a switch to their
+    /// text.
+    markdown: bool,
 }
 
 impl Files {
+    pub fn markdown() -> Self {
+        Self { markdown: true, ..Self::default() }
+    }
+
+    /// A file alone: the header shows its name, not a tab.
+    fn title_only(&self) -> bool {
+        self.docs.len() == 1
+    }
+
+    /// What the pointer on tab `index` shows: alone, the file's full path;
+    /// among others, its path from the folder they all share (just the
+    /// name when they sit together).
+    fn tooltip(&self, index: usize) -> Option<String> {
+        let doc = self.docs.get(index)?;
+        if self.docs.len() == 1 {
+            return Some(doc.path.display().to_string());
+        }
+        let mut shared = doc.path.parent()?.to_path_buf();
+        for other in &self.docs {
+            while !other.path.starts_with(&shared) {
+                if !shared.pop() {
+                    break;
+                }
+            }
+        }
+        let relative = doc.path.strip_prefix(&shared).unwrap_or(&doc.path);
+        Some(relative.display().to_string())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.docs.is_empty()
     }
@@ -206,10 +304,40 @@ impl Files {
             self.active = index;
             return;
         }
+        let mut doc = Doc::open(path);
+        if self.markdown {
+            doc.set_rendered(true);
+        }
         // Next to the current tab, like editors do.
         let at = if self.docs.is_empty() { 0 } else { self.active + 1 };
-        self.docs.insert(at, Doc::open(path));
+        self.docs.insert(at, doc);
         self.active = at;
+    }
+
+    /// Shows the active file formatted (`true`) or as its text.
+    pub fn set_rendered(&mut self, on: bool) {
+        if let Some(doc) = self.active_mut() {
+            doc.set_rendered(on);
+        }
+    }
+
+    /// Where link `index` of the active file goes, as written.
+    pub fn link(&self, index: usize) -> Option<&str> {
+        let rendered = self.active()?.rendered.as_ref()?;
+        rendered.md.links.get(index).map(String::as_str)
+    }
+
+    /// Scrolls the formatted file to the heading with anchor `slug`.
+    /// Returns whether there is one.
+    pub fn scroll_to_anchor(&mut self, slug: &str) -> bool {
+        let Some(rendered) = self.active_mut().and_then(|d| d.rendered.as_mut()) else {
+            return false;
+        };
+        let top = rendered.painted.borrow().anchors.iter().find(|(s, _)| s == slug).map(|a| a.1);
+        let Some(top) = top else { return false };
+        let dy = top - rendered.scroll;
+        rendered.scroll_by(dy);
+        true
     }
 
     pub fn active_index(&self) -> usize {
@@ -293,13 +421,39 @@ impl Files {
             w: s(PANEL_CLOSE_WIDTH),
             ..header
         };
-        let room = (panel_close.x - header.x).max(0.0);
-        let count = self.docs.len().max(1) as f32;
-        let tab_w = (room / count).clamp(s(TAB_MIN_WIDTH), s(TAB_MAX_WIDTH)).floor();
-        let close_w = s(TAB_CLOSE_WIDTH);
-        let tabs = (0..self.docs.len())
-            .map(|i| {
-                let body = Rect { x: header.x + i as f32 * tab_w, w: tab_w, ..header };
+        // The switch, right of the tabs, in the Markdown panel.
+        let modes = self.markdown.then(|| {
+            let (w, h) = (s(MODE_WIDTH), s(MODE_HEIGHT));
+            let y = header.y + ((header.h - h) / 2.0).round();
+            let raw = Rect::new(panel_close.x - s(6.0) - w, y, w, h);
+            [Rect { x: raw.x - w, ..raw }, raw]
+        });
+        let tabs_end = modes.map_or(panel_close.x, |[rendered, _]| rendered.x - s(8.0));
+        let (inset, gap) = (s(TAB_INSET), s(TAB_GAP));
+        let room = (tabs_end - header.x - gap).max(0.0);
+        // Pills a little inside the header, with room between them, each as
+        // wide as its name (estimated: the layout cannot measure text),
+        // all narrowed together when they do not fit. A Markdown file alone
+        // shows only its name: no pill, no X of its own.
+        let title_only = self.title_only();
+        let close_w = if title_only { 0.0 } else { s(TAB_CLOSE_WIDTH) };
+        let natural: Vec<f32> = self
+            .docs
+            .iter()
+            .map(|doc| {
+                let text = doc.name.chars().count() as f32 * s(TAB_CHAR_WIDTH);
+                (s(10.0) + text + close_w + s(4.0)).clamp(s(TAB_MIN_WIDTH), s(TAB_MAX_WIDTH))
+            })
+            .collect();
+        let wanted: f32 = natural.iter().map(|w| w + gap).sum();
+        let shrink = if wanted > room && wanted > 0.0 { room / wanted } else { 1.0 };
+        let mut x = header.x + gap;
+        let tabs = natural
+            .iter()
+            .map(|&w| {
+                let w = if title_only { room } else { (w * shrink).max(s(TAB_MIN_WIDTH)).floor() };
+                let body = Rect::new(x, header.y + inset, w, (header.h - 2.0 * inset).max(0.0));
+                x += w + gap;
                 let close = Rect { x: body.x + body.w - close_w, w: close_w, ..body };
                 (body, close)
             })
@@ -317,6 +471,7 @@ impl Files {
         Layout {
             header,
             tabs,
+            modes,
             panel_close,
             gutter_right,
             text_x,
@@ -334,6 +489,14 @@ impl Files {
         if layout.panel_close.contains(x, y) {
             return Hit::ClosePanel;
         }
+        if let Some([rendered, raw]) = layout.modes {
+            if rendered.contains(x, y) {
+                return Hit::Mode(true);
+            }
+            if raw.contains(x, y) {
+                return Hit::Mode(false);
+            }
+        }
         for (i, (body, close)) in layout.tabs.iter().enumerate() {
             if close.contains(x, y) {
                 return Hit::CloseTab(i);
@@ -341,6 +504,11 @@ impl Files {
             if body.contains(x, y) {
                 return Hit::Tab(i);
             }
+        }
+        if let Some(rendered) = self.active().and_then(|d| d.rendered.as_ref()) {
+            let painted = rendered.painted.borrow();
+            let link = painted.links.iter().find(|(rect, _)| rect.contains(x, y));
+            return link.map_or(Hit::Panel, |&(_, index)| Hit::Link(index));
         }
         if layout.body.contains(x, y)
             && let Some(pos) = self.pos_at(layout, x, y)
@@ -372,6 +540,9 @@ impl Files {
             DocKey::CloseDoc => return KeyResult::CloseDoc,
             DocKey::Paste => return KeyResult::Paste,
             _ => {}
+        }
+        if let Some(rendered) = self.active_mut().and_then(|d| d.rendered.as_mut()) {
+            return rendered_key(rendered, key, layout);
         }
         let Some(doc) = self.active_mut() else { return KeyResult::Leave };
         let Some(buffer) = doc.buffer_mut() else {
@@ -462,6 +633,10 @@ impl Files {
     /// Moves the view by `lines` (positive: up), leaving the cursor.
     pub fn scroll(&mut self, lines: i32, layout: &Layout) {
         let Some(doc) = self.active_mut() else { return };
+        if let Some(rendered) = &mut doc.rendered {
+            rendered.scroll_by(-(lines as f32) * layout.line_h);
+            return;
+        }
         let max = doc.line_count().saturating_sub(layout.visible_lines.max(1));
         doc.scroll = (doc.scroll as i64 - i64::from(lines)).clamp(0, max as i64) as usize;
     }
@@ -503,10 +678,68 @@ impl Files {
         cursor_on: bool,
         hover: Option<Hit>,
     ) {
-        let s = |v: f32| (v * scale).round();
         self.paint_header(p, theme, layout, scale, hover);
+        self.paint_body(p, theme, layout, scale, mono, focused && cursor_on);
+    }
+
+    /// Where the file of the tab under the pointer is, in a bubble under
+    /// it. Drawn after every panel, so nothing covers it.
+    pub fn paint_tooltip(
+        &self,
+        p: &mut Painter<'_>,
+        theme: &Theme,
+        layout: &Layout,
+        scale: f32,
+        hover: Option<Hit>,
+    ) {
+        let s = |v: f32| (v * scale).round();
+        let Some(Hit::Tab(i) | Hit::CloseTab(i)) = hover else { return };
+        let (Some(text), Some((body, _))) = (self.tooltip(i), layout.tabs.get(i)) else {
+            return;
+        };
+        let style =
+            TextStyle { font: FontKind::Ui, size: s(TITLE_FONT_SIZE), color: theme.foreground };
+        let width = p.measure(&text, style);
+        let (pad, h) = (s(8.0), p.line_height(style) + s(10.0));
+        let w = width + 2.0 * pad;
+        let right = layout.header.x + layout.header.w - s(4.0);
+        let x = body.x.min(right - w).max(layout.header.x + s(4.0));
+        let y = layout.header.y + layout.header.h + s(4.0);
+        let tip = Rect::new(x, y, w, h);
+        // Light on dark, like Warp's: the theme's colors swapped, so it
+        // stands out in any theme.
+        p.rounded_rect(tip, s(5.0), theme.foreground.mix(theme.background, 0.1), 1.0);
+        let text_y = y + ((h - p.line_height(style)) / 2.0).round();
+        p.text(x + pad, text_y, &text, TextStyle { color: theme.background, ..style });
+    }
+
+    /// The text of the active file, or its formatted view. `show_cursor`: the
+    /// cursor shows (the panel has the keyboard, and the blink is on).
+    fn paint_body(
+        &self,
+        p: &mut Painter<'_>,
+        theme: &Theme,
+        layout: &Layout,
+        scale: f32,
+        mono: TextStyle,
+        show_cursor: bool,
+    ) {
+        let s = |v: f32| (v * scale).round();
 
         let Some(doc) = self.active() else { return };
+        if let Some(rendered) = &doc.rendered {
+            let area = layout.body;
+            let max = {
+                let last = rendered.painted.borrow();
+                (last.height - area.h).max(0.0)
+            };
+            let scroll = if max > 0.0 { rendered.scroll.min(max) } else { rendered.scroll };
+            let folder = doc.path.parent().map(display_path).unwrap_or_default();
+            let title = Some((folder.as_str(), doc.name.as_str()));
+            let painted = markdown::paint(p, theme, &rendered.md, area, scroll, scale, title);
+            *rendered.painted.borrow_mut() = painted;
+            return;
+        }
         let buffer = match &doc.content {
             Content::Text(buffer) => buffer,
             Content::Unavailable(why) => {
@@ -573,7 +806,7 @@ impl Files {
         // The cursor: a bar, like the input box's.
         let row = cursor.line.wrapping_sub(doc.scroll);
         let column = buffer.column(cursor);
-        if focused && cursor_on && row < layout.visible_lines && column >= doc.hscroll {
+        if show_cursor && row < layout.visible_lines && column >= doc.hscroll {
             let x = layout.text_x + (column - doc.hscroll) as f32 * char_w;
             if x < text_right {
                 let y = layout.body_top + row as f32 * line_h;
@@ -592,24 +825,34 @@ impl Files {
     ) {
         let s = |v: f32| (v * scale).round();
         let header = layout.header;
-        p.rect(header.x, header.y, header.w, header.h, theme.background.mix(theme.surface, 0.5));
-        p.rect(header.x, header.y + header.h - 1.0, header.w, 1.0, theme.border);
+        // The header is the panel's own background, so tabs and text read
+        // as one; only the editor keeps a line under it.
+        if !self.markdown {
+            p.rect(header.x, header.y + header.h - 1.0, header.w, 1.0, theme.border);
+        }
         let style = TextStyle { font: FontKind::Ui, size: s(TITLE_FONT_SIZE), color: theme.muted };
         let text_h = p.line_height(style);
+        let title_only = self.title_only();
 
         for (i, (doc, (body, close))) in self.docs.iter().zip(&layout.tabs).enumerate() {
             let active = i == self.active;
             let hovered = matches!(hover, Some(Hit::Tab(h) | Hit::CloseTab(h)) if h == i);
-            if active {
-                p.rect(body.x, body.y, body.w, body.h, theme.background);
-                p.rect(body.x, body.y, body.w, s(2.0).max(2.0), theme.accent);
-            } else if hovered {
-                p.rounded_rect(*body, 0.0, theme.surface, 0.6);
+            if title_only {
+                let y = body.y + ((body.h - text_h) / 2.0).round();
+                let title = TextStyle { color: theme.foreground, ..style };
+                let name =
+                    if doc.is_dirty() { format!("{} ●", doc.name) } else { doc.name.clone() };
+                p.text_clipped(body.x + s(8.0), y, &name, title, body.w - s(8.0));
+                continue;
             }
-            p.rect(body.x + body.w - 1.0, body.y + s(7.0), 1.0, body.h - s(14.0), theme.border);
+            if active {
+                p.rounded_rect(*body, s(6.0), theme.surface.mix(theme.foreground, 0.04), 1.0);
+            } else if hovered {
+                p.rounded_rect(*body, s(6.0), theme.surface, 0.55);
+            }
 
             let color = if active { theme.foreground } else { theme.muted };
-            let x = body.x + s(12.0);
+            let x = body.x + s(10.0);
             let room = (close.x - x).max(0.0);
             let y = body.y + ((body.h - text_h) / 2.0).round();
             p.text_clipped(x, y, &doc.name, TextStyle { color, ..style }, room);
@@ -635,6 +878,71 @@ impl Files {
             p.rounded_rect(close.centered(size, size), s(4.0), theme.border, 1.0);
         }
         chrome::button_icon(p, close, chrome::ICON_CLOSE, s(8.0), theme.foreground);
+
+        // The switch between the formatted file and its text.
+        if let Some([rendered, raw]) = layout.modes {
+            let on = self.active().is_some_and(Doc::is_rendered);
+            let track = Rect { w: rendered.w + raw.w, ..rendered };
+            // An outlined track: the border box, then the inside over it.
+            p.rounded_rect(track, s(6.0), theme.border, 1.0);
+            let edge = s(1.0).max(1.0);
+            let inside = Rect::new(
+                track.x + edge,
+                track.y + edge,
+                track.w - 2.0 * edge,
+                track.h - 2.0 * edge,
+            );
+            p.rounded_rect(inside, s(6.0) - edge, theme.background, 1.0);
+            for (rect, label, selected, mode) in
+                [(rendered, "Rendered", on, true), (raw, "Raw", !on, false)]
+            {
+                let inset = s(2.0);
+                let knob = Rect::new(
+                    rect.x + inset,
+                    rect.y + inset,
+                    rect.w - 2.0 * inset,
+                    rect.h - 2.0 * inset,
+                );
+                if selected {
+                    p.rounded_rect(knob, s(5.0), theme.surface.mix(theme.foreground, 0.08), 1.0);
+                } else if hover == Some(Hit::Mode(mode)) {
+                    p.rounded_rect(knob, s(5.0), theme.surface, 0.7);
+                }
+                let color = if selected { theme.foreground } else { theme.muted };
+                let st = TextStyle { color, ..style };
+                let at = rect.centered(p.measure(label, st), p.line_height(st));
+                p.text(at.x, at.y, label, st);
+            }
+        }
+    }
+}
+
+/// A key on a formatted file: it scrolls; nothing edits it.
+fn rendered_key(rendered: &mut Rendered, key: DocKey, layout: &Layout) -> KeyResult {
+    let line = layout.line_h * 2.0;
+    let page = (rendered.painted.borrow().view - line).max(line);
+    let dy = match key {
+        DocKey::Move(Motion::Up, _) => -line,
+        DocKey::Move(Motion::Down, _) => line,
+        DocKey::PageUp(_) => -page,
+        DocKey::PageDown(_) => page,
+        DocKey::Insert(text) if text == " " => page,
+        DocKey::Move(Motion::DocStart | Motion::Home, _) => f32::NEG_INFINITY,
+        DocKey::Move(Motion::DocEnd | Motion::End, _) => f32::INFINITY,
+        DocKey::Escape => return KeyResult::Leave,
+        _ => 0.0,
+    };
+    rendered.scroll_by(dy);
+    KeyResult::Done
+}
+
+/// A folder or file as shown above formatted Markdown: `~` for the home
+/// folder.
+pub fn display_path(path: &Path) -> String {
+    let home = dirs::home_dir();
+    match home.as_deref().and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
+        None => path.display().to_string(),
     }
 }
 
@@ -666,6 +974,23 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, text).expect("write");
         path
+    }
+
+    #[test]
+    fn tooltips_show_the_full_path_alone_and_the_shared_folder_apart() {
+        let top = temp_file("top.txt", "a");
+        let folder = top.parent().expect("folder").join("sub").join("deep");
+        std::fs::create_dir_all(&folder).expect("dir");
+        let deep = folder.join("deep.txt");
+        std::fs::write(&deep, "b").expect("write");
+
+        let mut files = Files::default();
+        files.open(&top);
+        assert_eq!(files.tooltip(0), Some(top.display().to_string()), "alone: in full");
+        files.open(&deep);
+        assert_eq!(files.tooltip(0).as_deref(), Some("top.txt"));
+        let expected = Path::new("sub").join("deep").join("deep.txt");
+        assert_eq!(files.tooltip(1), Some(expected.display().to_string()));
     }
 
     fn layout(files: &Files) -> Layout {
