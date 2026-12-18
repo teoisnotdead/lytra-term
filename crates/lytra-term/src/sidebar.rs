@@ -1,4 +1,5 @@
-//! The sidebar on the left: a file explorer, like Warp's.
+//! The sidebar on the left: a file explorer, like Warp's, and the search in
+//! the files (`file_search.rs`). The icons on top switch between them.
 //!
 //! It shows the folder of the focused shell as a tree. Folders open and
 //! close with a click; the app decides what a double click does. The tree
@@ -12,14 +13,20 @@ use lytra_term_config::Theme;
 use lytra_term_core::Rect;
 use lytra_term_render::{FontKind, Painter, TextStyle};
 
+use crate::chrome::{self, ICON_CLOSE};
+use crate::file_search::FileSearch;
 use crate::icons;
+use crate::keymap::{self, Action};
+use crate::tooltip::Tip;
 
 /// Sizes in logical pixels (multiplied by the display scale).
 pub const WIDTH: f32 = 240.0;
 const ROW_HEIGHT: f32 = 24.0;
 const INDENT: f32 = 16.0;
 const LEFT_PAD: f32 = 8.0;
-const TOP_PAD: f32 = 8.0;
+/// The bar with the icons, on top.
+const HEADER: f32 = 36.0;
+const BUTTON: f32 = 26.0;
 const FONT_SIZE: f32 = 12.5;
 /// A folder with more entries than this shows only the first ones.
 const MAX_ENTRIES: usize = 2000;
@@ -35,9 +42,29 @@ pub struct Row {
     pub expanded: bool,
 }
 
+/// What the sidebar shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum View {
+    #[default]
+    Files,
+    Search,
+}
+
+/// A button of the bar on top.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Button {
+    Show(View),
+    Close,
+}
+
+const BUTTONS: [Button; 3] = [Button::Show(View::Files), Button::Show(View::Search), Button::Close];
+
 #[derive(Debug, Default)]
 pub struct Sidebar {
     pub open: bool,
+    pub view: View,
+    pub search: FileSearch,
+    button_hover: Option<Button>,
     root: Option<PathBuf>,
     expanded: HashSet<PathBuf>,
     rows: Vec<Row>,
@@ -47,7 +74,72 @@ pub struct Sidebar {
     hover: Option<usize>,
 }
 
+/// Where `button` is when the sidebar fills `area`.
+fn button_rect(button: Button, area: Rect, scale: f32) -> Rect {
+    let s = |v: f32| (v * scale).round();
+    let size = s(BUTTON);
+    let x = match button {
+        Button::Show(View::Files) => area.x + s(LEFT_PAD),
+        Button::Show(View::Search) => area.x + s(LEFT_PAD) + size + s(4.0),
+        Button::Close => area.x + area.w - s(LEFT_PAD) - size,
+    };
+    Rect::new(x, area.y + ((s(HEADER) - size) / 2.0).round(), size, size)
+}
+
 impl Sidebar {
+    /// The search box has the keyboard.
+    pub fn typing(&self) -> bool {
+        self.open && self.view == View::Search && self.search.focused
+    }
+
+    /// The part of `area` below the bar with the icons.
+    pub fn body(area: Rect, scale: f32) -> Rect {
+        let header = (HEADER * scale).round();
+        Rect { y: area.y + header, h: (area.h - header).max(0.0), ..area }
+    }
+
+    pub fn button_at(area: Rect, scale: f32, x: f32, y: f32) -> Option<Button> {
+        BUTTONS.into_iter().find(|&b| button_rect(b, area, scale).contains(x, y))
+    }
+
+    /// What the button under the pointer does.
+    pub fn tip(&self, area: Rect, scale: f32) -> Option<Tip> {
+        let Some(button) = self.button_hover else {
+            let searching = self.view == View::Search;
+            return searching.then(|| self.search.tip(Self::body(area, scale), scale)).flatten();
+        };
+        let (label, keys) = match button {
+            Button::Show(View::Files) => ("File explorer", None),
+            Button::Show(View::Search) => ("Search in files", keymap::keys(Action::FindInFiles)),
+            Button::Close => ("Hide sidebar", keymap::keys(Action::ToggleSidebar)),
+        };
+        Some(Tip::new(button_rect(button, area, scale), label, keys))
+    }
+
+    /// Sets the button under the pointer. Returns whether it changed.
+    pub fn set_button_hover(&mut self, button: Option<Button>) -> bool {
+        let changed = self.button_hover != button;
+        self.button_hover = button;
+        changed
+    }
+
+    fn paint_buttons(&self, p: &mut Painter<'_>, theme: &Theme, area: Rect, scale: f32) {
+        let s = |v: f32| (v * scale).round();
+        for button in BUTTONS {
+            let rect = button_rect(button, area, scale);
+            let active = button == Button::Show(self.view);
+            let hovered = self.button_hover == Some(button);
+            let behind = if active || hovered { theme.surface } else { theme.background };
+            p.rounded_rect(rect, s(5.0), behind, 1.0);
+            let color = if active || hovered { theme.foreground } else { theme.muted };
+            match button {
+                Button::Show(View::Files) => icons::file(p, rect, s(15.0), color, behind),
+                Button::Show(View::Search) => icons::search(p, rect, s(15.0), color, behind),
+                Button::Close => chrome::button_icon(p, rect, ICON_CLOSE, s(9.0), color),
+            }
+        }
+    }
+
     pub fn root(&self) -> Option<&Path> {
         self.root.as_deref()
     }
@@ -118,7 +210,7 @@ impl Sidebar {
 
     /// Moves the rows by `lines` (positive: up, like the terminal's wheel).
     pub fn scroll(&mut self, lines: i32, area: Rect, scale: f32) {
-        let visible = (area.h - TOP_PAD * scale) / (ROW_HEIGHT * scale).round();
+        let visible = Self::body(area, scale).h / (ROW_HEIGHT * scale).round();
         let max = self.rows.len().saturating_sub(visible.floor().max(1.0) as usize);
         let next = self.scroll as i64 - i64::from(lines);
         self.scroll = next.clamp(0, max as i64) as usize;
@@ -129,7 +221,7 @@ impl Sidebar {
         if !area.contains(x, y) {
             return None;
         }
-        let top = area.y + (TOP_PAD * scale).round();
+        let top = Self::body(area, scale).y;
         if y < top {
             return None;
         }
@@ -144,16 +236,34 @@ impl Sidebar {
         changed
     }
 
-    pub fn paint(&self, p: &mut Painter<'_>, theme: &Theme, area: Rect, scale: f32) {
-        let s = |v: f32| (v * scale).round();
+    pub fn paint(
+        &self,
+        p: &mut Painter<'_>,
+        theme: &Theme,
+        area: Rect,
+        scale: f32,
+        cursor_visible: bool,
+    ) {
         p.rect(area.x + area.w - 1.0, area.y, 1.0, area.h, theme.border);
+        self.paint_buttons(p, theme, area, scale);
+        let body = Self::body(area, scale);
+        match self.view {
+            View::Files => self.paint_tree(p, theme, body, scale),
+            View::Search => {
+                self.search.paint(p, theme, body, scale, self.root(), cursor_visible);
+            }
+        }
+    }
+
+    fn paint_tree(&self, p: &mut Painter<'_>, theme: &Theme, area: Rect, scale: f32) {
+        let s = |v: f32| (v * scale).round();
         let style = TextStyle { font: FontKind::Ui, size: s(FONT_SIZE), color: theme.foreground };
         let text_h = p.line_height(style);
         let row_h = s(ROW_HEIGHT);
         let icon_box = s(16.0);
         let right = area.x + area.w - s(LEFT_PAD);
 
-        let mut y = area.y + s(TOP_PAD);
+        let mut y = area.y;
         for (index, row) in self.rows.iter().enumerate().skip(self.scroll) {
             if y + row_h > area.y + area.h {
                 break;
@@ -179,10 +289,8 @@ impl Sidebar {
             let (icon_rect, size) = (slot(x), s(15.0));
             if row.is_dir {
                 icons::folder(p, icon_rect, size, theme.muted, behind);
-            } else if icons::is_markdown(&row.path) {
-                icons::markdown(p, icon_rect, size, theme.muted, behind);
             } else {
-                icons::file(p, icon_rect, size, theme.muted, behind);
+                icons::for_file(p, &row.path, icon_rect, size, theme.muted, behind);
             }
             x += icon_box + s(6.0);
             if x < right {
@@ -274,15 +382,26 @@ mod tests {
         let root = temp_tree("hit");
         let mut sidebar = Sidebar::default();
         sidebar.set_root(root);
-        let area = Rect::new(0.0, 40.0, 240.0, 8.0 + 3.0 * 24.0);
-        assert_eq!(sidebar.row_at(area, 1.0, 10.0, 40.0 + 8.0 + 1.0), Some(0));
-        assert_eq!(sidebar.row_at(area, 1.0, 10.0, 40.0 + 8.0 + 24.0 * 2.0 + 1.0), Some(2));
+        let area = Rect::new(0.0, 40.0, 240.0, 36.0 + 3.0 * 24.0);
+        assert_eq!(sidebar.row_at(area, 1.0, 10.0, 40.0 + 36.0 + 1.0), Some(0));
+        assert_eq!(sidebar.row_at(area, 1.0, 10.0, 40.0 + 36.0 + 24.0 * 2.0 + 1.0), Some(2));
         assert_eq!(sidebar.row_at(area, 1.0, 300.0, 60.0), None, "right of the sidebar");
 
         // 6 rows, 3 fit: scrolls at most 3 down.
         sidebar.scroll(-10, area, 1.0);
-        assert_eq!(sidebar.row_at(area, 1.0, 10.0, 40.0 + 8.0 + 1.0), Some(3));
+        assert_eq!(sidebar.row_at(area, 1.0, 10.0, 40.0 + 36.0 + 1.0), Some(3));
         sidebar.scroll(10, area, 1.0);
-        assert_eq!(sidebar.row_at(area, 1.0, 10.0, 40.0 + 8.0 + 1.0), Some(0));
+        assert_eq!(sidebar.row_at(area, 1.0, 10.0, 40.0 + 36.0 + 1.0), Some(0));
+    }
+
+    #[test]
+    fn the_buttons_are_above_the_rows() {
+        let area = Rect::new(0.0, 40.0, 240.0, 400.0);
+        let at = |x: f32| Sidebar::button_at(area, 1.0, x, 58.0);
+        assert_eq!(at(20.0), Some(Button::Show(View::Files)));
+        assert_eq!(at(50.0), Some(Button::Show(View::Search)));
+        assert_eq!(at(220.0), Some(Button::Close));
+        assert_eq!(at(120.0), None);
+        assert_eq!(Sidebar::button_at(area, 1.0, 20.0, 80.0), None);
     }
 }

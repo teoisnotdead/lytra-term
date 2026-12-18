@@ -140,6 +140,21 @@ impl Chrome {
         self.height
     }
 
+    /// Where the button `hit` is.
+    pub fn rect(&self, hit: ChromeHit) -> Option<Rect> {
+        match hit {
+            ChromeHit::Tab(i) => self.tabs.get(i).map(|tab| tab.body),
+            ChromeHit::CloseTab(i) => self.tabs.get(i).map(|tab| tab.close),
+            ChromeHit::NewTab => Some(self.new_tab),
+            ChromeHit::Sidebar => Some(self.sidebar),
+            ChromeHit::Settings => Some(self.settings),
+            ChromeHit::Minimize => Some(self.minimize),
+            ChromeHit::Maximize => Some(self.maximize),
+            ChromeHit::Close => Some(self.close),
+            ChromeHit::Caption => None,
+        }
+    }
+
     pub fn hit(&self, x: f32, y: f32) -> Option<ChromeHit> {
         if y < 0.0 || y >= self.height || x < 0.0 || x >= self.width {
             return None;
@@ -182,18 +197,15 @@ impl Chrome {
             let body = rects.body;
             let hovered = state.hover == Some(ChromeHit::Tab(i))
                 || state.hover == Some(ChromeHit::CloseTab(i));
-            if tab.active {
-                p.rect(body.x, body.y, body.w, body.h, theme.surface);
-            } else if hovered {
-                p.rounded_rect(body, 0.0, theme.surface, 0.5);
-            }
 
             let color = if tab.active || tab.attention { theme.foreground } else { theme.muted };
             let behind = match (tab.active, hovered) {
-                (true, _) => theme.surface,
-                (false, true) => theme.background.mix(theme.surface, 0.5),
+                (true, true) => theme.surface.mix(theme.foreground, 0.06),
+                (true, false) => theme.surface,
+                (false, true) => theme.background.mix(theme.surface, 0.6),
                 (false, false) => theme.background,
             };
+            p.rect(body.x, body.y, body.w, body.h, behind);
             let mark_color = if tab.active { theme.accent } else { theme.muted };
             let icon_box = s(16.0);
             let icon_x = body.x + s(12.0);

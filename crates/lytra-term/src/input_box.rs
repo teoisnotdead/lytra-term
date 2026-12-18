@@ -220,11 +220,18 @@ pub fn paint(p: &mut Painter<'_>, theme: &Theme, b: &BoxView<'_>) {
     let mut x = b.text_x;
     if let Some(prompt) = b.view.prompt.as_ref().or(b.view.last_prompt.as_ref()) {
         let folder_icon = p.has_icons().then_some(ICON_FOLDER);
-        x +=
-            chip(p, theme, x, chip_y, chip_h, b.scale, folder_icon, &prompt.path, theme.foreground);
+        // In a narrow pane the branch keeps up to a third of the room and
+        // the folder takes the rest.
+        let room = (r.x + r.w - (b.text_x - r.x) - x).max(0.0);
+        let branch_w = prompt.branch.as_ref().map_or(0.0, |branch| {
+            s(8.0) + chip_width(p, b.scale, None, branch).min((room / 3.0).floor())
+        });
+        let at = |x: f32, w: f32| Rect::new(x, chip_y, w, chip_h);
+        let path_room = at(x, room - branch_w);
+        x += chip(p, theme, path_room, b.scale, folder_icon, &prompt.path, theme.foreground);
         if let Some(branch) = &prompt.branch {
-            x += s(8.0);
-            chip(p, theme, x, chip_y, chip_h, b.scale, None, branch, theme.normal[2]);
+            let rect = at(x + s(8.0), branch_w - s(8.0));
+            chip(p, theme, rect, b.scale, None, branch, theme.normal[2]);
         }
     }
 
@@ -395,37 +402,75 @@ fn paint_menu(p: &mut Painter<'_>, theme: &Theme, b: &BoxView<'_>, menu: &Menu, 
     }
 }
 
-/// A rounded chip with a 1px border; returns its width.
-#[allow(clippy::too_many_arguments)]
+fn chip_style(scale: f32, color: lytra_term_core::Rgb) -> TextStyle {
+    TextStyle { font: FontKind::Mono, size: (12.0 * scale).round(), color }
+}
+
+/// Width of a chip that shows all of `text`.
+fn chip_width(p: &mut Painter<'_>, scale: f32, icon: Option<char>, text: &str) -> f32 {
+    let s = |v: f32| (v * scale).round();
+    let icon_w = if icon.is_some() { s(18.0) } else { 0.0 };
+    let style = chip_style(scale, lytra_term_core::Rgb::default());
+    2.0 * s(8.0) + icon_w + p.measure(text, style).ceil()
+}
+
+/// A rounded chip with a 1px border, as wide as its text but not more than
+/// `rect`; returns its width. A text that does not fit loses its start: the
+/// end of a path says more.
 fn chip(
     p: &mut Painter<'_>,
     theme: &Theme,
-    x: f32,
-    y: f32,
-    h: f32,
+    rect: Rect,
     scale: f32,
     icon: Option<char>,
     text: &str,
     color: lytra_term_core::Rgb,
 ) -> f32 {
     let s = |v: f32| (v * scale).round();
-    let style = TextStyle { font: FontKind::Mono, size: s(12.0), color };
+    let Rect { x, y, h, .. } = rect;
+    let style = chip_style(scale, color);
     let icon_w = if icon.is_some() { s(18.0) } else { 0.0 };
-    let w = s(8.0) + icon_w + p.measure(text, style).ceil() + s(8.0);
-    let outer = Rect::new(x, y, w, h);
-    p.rounded_rect(outer, s(4.0), theme.border, 1.0);
+    let full = chip_width(p, scale, icon, text);
+    let advance = p.measure("0", style).max(1.0);
+    let fit = ((rect.w - 2.0 * s(8.0) - icon_w) / advance).max(0.0) as usize;
+    let shown = if full > rect.w { keep_end(text, fit) } else { text.to_owned() };
+    let w = full.min(rect.w);
+    if w < 2.0 * s(8.0) + icon_w {
+        return 0.0;
+    }
+    p.rounded_rect(Rect { w, ..rect }, s(4.0), theme.border, 1.0);
     p.rounded_rect(Rect::new(x + 1.0, y + 1.0, w - 2.0, h - 2.0), s(3.0), theme.background, 1.0);
     if let Some(icon) = icon {
         p.icon(Rect::new(x + s(6.0), y, icon_w, h), icon, s(12.0), theme.muted);
     }
     let text_y = y + ((h - p.line_height(style)) / 2.0).round();
-    p.text(x + s(8.0) + icon_w, text_y, text, style);
+    p.text(x + s(8.0) + icon_w, text_y, &shown, style);
     w
+}
+
+/// The last `max` characters of `text`, the first of them "…" when some
+/// were left out.
+fn keep_end(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        return text.to_owned();
+    }
+    let kept = max.saturating_sub(1);
+    let lead = if max == 0 { "" } else { "…" };
+    lead.chars().chain(text.chars().skip(count - kept)).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_paths_keep_their_end() {
+        assert_eq!(keep_end("~\\Desktop\\ñu", 20), "~\\Desktop\\ñu");
+        assert_eq!(keep_end("~\\Desktop\\ñu", 4), "…\\ñu");
+        assert_eq!(keep_end("abc", 0), "");
+    }
+
     use lytra_term_core::{CursorShape, CursorView, GridSize, Rgb};
 
     fn screen(rows: &[&str], cursor: (u16, u16), open_block_top: i32) -> ScreenSnapshot {

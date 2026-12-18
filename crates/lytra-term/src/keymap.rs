@@ -38,6 +38,8 @@ pub enum Action {
     FontReset,
     /// Searches the text of the focused pane.
     Find,
+    /// Searches the files of the folder, in the sidebar.
+    FindInFiles,
     /// Opens the settings file.
     OpenSettings,
     /// Shows or hides the file explorer.
@@ -86,11 +88,30 @@ pub fn shortcut(key: &Key, mods: ModifiersState) -> Option<Action> {
         ('-', true, false, false) => Some(Action::FontSmaller),
         ('0', true, false, false) => Some(Action::FontReset),
         ('f', true, false, false) => Some(Action::Find),
+        ('f', true, true, false) => Some(Action::FindInFiles),
         (',', true, false, false) => Some(Action::OpenSettings),
         ('b', true, true, false) => Some(Action::ToggleSidebar),
         ('1'..='9', false, false, true) => Some(Action::SelectTab(ch as usize - '1' as usize)),
         _ => None,
     }
+}
+
+/// The keys of an action, as its button's tooltip shows them.
+pub fn keys(action: Action) -> Option<&'static str> {
+    Some(match action {
+        Action::NewTab => "Ctrl+Shift+T",
+        Action::ClosePane => "Ctrl+Shift+W",
+        Action::FindInFiles => "Ctrl+Shift+F",
+        Action::OpenSettings => "Ctrl+,",
+        Action::ToggleSidebar => "Ctrl+Shift+B",
+        Action::SelectTab(index) => {
+            const TABS: [&str; 9] =
+                ["Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6", "Alt+7", "Alt+8", "Alt+9"];
+            return TABS.get(index).copied();
+        }
+        // No button has these.
+        _ => return None,
+    })
 }
 
 pub fn modifiers(state: ModifiersState) -> Modifiers {
@@ -257,6 +278,33 @@ pub fn doc_key(key: &Key, text: Option<&str>, mods: ModifiersState) -> Option<Do
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tooltips_tell_the_real_keys() {
+        let mut actions = vec![
+            Action::NewTab,
+            Action::ClosePane,
+            Action::FindInFiles,
+            Action::OpenSettings,
+            Action::ToggleSidebar,
+        ];
+        actions.extend((0..9).map(Action::SelectTab));
+        for action in actions {
+            let text = keys(action).expect("keys");
+            let mut mods = ModifiersState::empty();
+            let mut key = "";
+            for part in text.split('+') {
+                match part {
+                    "Ctrl" => mods |= ModifiersState::CONTROL,
+                    "Shift" => mods |= ModifiersState::SHIFT,
+                    "Alt" => mods |= ModifiersState::ALT,
+                    other => key = other,
+                }
+            }
+            assert_eq!(shortcut(&ch(key), mods), Some(action), "{text}");
+        }
+        assert_eq!(keys(Action::SelectTab(9)), None);
+    }
 
     #[test]
     fn doc_keys() {

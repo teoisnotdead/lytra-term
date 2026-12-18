@@ -28,7 +28,9 @@ use crate::chrome::{self, Chrome, ChromeHit, ChromeState, TabView};
 use crate::complete::{self, Completion};
 use crate::dialog::{self, Choice, Dialog, Line};
 use crate::editor::{Edit, Editor};
+use crate::file_search::{self, Target};
 use crate::files::{self, Files, Hit as FileHit, KeyResult};
+use crate::find_files::Batch;
 use crate::highlight::{self, Kind, Programs};
 use crate::history::History;
 use crate::input_box::{self, BoxView, View};
@@ -37,8 +39,9 @@ use crate::layout::{Frame, Layout};
 use crate::menu::{Menu, MenuKind};
 use crate::panes::{Axis, Divider, Geometry, PaneId, Panes};
 use crate::search::{self, Search};
-use crate::sidebar::{self, Sidebar};
+use crate::sidebar::{self, Sidebar, View as SidebarView};
 use crate::tabs::Tabs;
+use crate::tooltip::{Rest, Tip};
 
 const APP_NAME: &str = "Lytra Term";
 const MIN_FONT_SIZE: f32 = 6.0;
@@ -59,6 +62,8 @@ pub enum AppEvent {
     Session(SessionId, SessionEvent),
     /// The config file or a theme file was saved.
     ConfigChanged,
+    /// Results of the search in the files.
+    FoundInFiles(Batch),
 }
 
 /// Forwards session events to the winit event loop.
@@ -337,6 +342,8 @@ struct Mouse {
     reported: Option<(PaneId, GridPoint)>,
     /// What of a search bar is under the pointer.
     search_hover: Option<(PaneId, search::Hit)>,
+    /// Whether it rested on a button long enough for its tooltip.
+    rest: Rest,
     cursor: CursorIcon,
 }
 
@@ -352,6 +359,8 @@ pub struct App {
     /// is fixed.
     config_error: Option<String>,
     observer: Arc<dyn SessionObserver>,
+    /// Brings results from other threads.
+    proxy: EventLoopProxy<AppEvent>,
     ui: Option<Ui>,
     tabs: Tabs<Tab>,
     next_session: u64,
@@ -383,6 +392,8 @@ pub struct App {
     blink: Blink,
     /// Whether the last frame drew the input box cursor.
     cursor_shown: bool,
+    /// Whether the last frame had a tooltip.
+    tip_shown: bool,
     /// The window has the keyboard focus.
     focused: bool,
     font_size: f32,
@@ -400,7 +411,8 @@ impl App {
         Self {
             config,
             config_error,
-            observer: Arc::new(ProxyObserver(proxy)),
+            observer: Arc::new(ProxyObserver(proxy.clone())),
+            proxy,
             ui: None,
             tabs: Tabs::default(),
             next_session: 1,
@@ -419,6 +431,7 @@ impl App {
             saw_prompt: false,
             blink: Blink::new(Instant::now()),
             cursor_shown: true,
+            tip_shown: false,
             focused: true,
             font_size,
             error: None,
@@ -909,6 +922,73 @@ impl App {
     }
 
     /// The pane of the active tab whose X is at `(x, y)`.
+    /// The tooltip of the button under the pointer.
+    fn tip_under_pointer(&self) -> Option<Tip> {
+        let mouse = &self.mouse;
+        if self.dialog.is_some() || mouse.dragging.is_some() || mouse.resize.is_some() {
+            return None;
+        }
+        let ui = self.ui.as_ref()?;
+        let scale = ui.window.scale_factor() as f32;
+        if let Some(hit) = mouse.hover {
+            let (label, action) = match hit {
+                ChromeHit::Tab(i) => (self.tabs.get(i)?.title(), Some(Action::SelectTab(i))),
+                ChromeHit::CloseTab(i) => {
+                    // The shortcut closes the focused pane: the tab, when
+                    // it is its only one.
+                    let same = i == self.tabs.active_index() && self.tabs.get(i)?.panes.len() == 1;
+                    ("Close tab", same.then_some(Action::ClosePane))
+                }
+                ChromeHit::NewTab => ("New tab", Some(Action::NewTab)),
+                ChromeHit::Sidebar if self.sidebar.open => {
+                    ("Hide sidebar", Some(Action::ToggleSidebar))
+                }
+                ChromeHit::Sidebar => ("Show sidebar", Some(Action::ToggleSidebar)),
+                ChromeHit::Settings => ("Settings", Some(Action::OpenSettings)),
+                ChromeHit::Minimize => ("Minimize", None),
+                ChromeHit::Maximize if ui.window.is_maximized() => ("Restore", None),
+                ChromeHit::Maximize => ("Maximize", None),
+                ChromeHit::Close => ("Close", None),
+                ChromeHit::Caption => return None,
+            };
+            return Some(Tip::new(ui.chrome.rect(hit)?, label, action.and_then(keymap::keys)));
+        }
+        if let Some(tip) = self.sidebar_area().and_then(|area| self.sidebar.tip(area, scale)) {
+            return Some(tip);
+        }
+        if let Some((panel, hit)) = mouse.files_hover {
+            let (_, layout) = self.panel_layout(panel)?;
+            return self.tabs.active()?.panel(panel).tip(&layout, hit);
+        }
+        let panes = &self.tabs.active()?.panes;
+        if let Some((id, hit)) = mouse.search_hover {
+            return search::Bar::layout(panes.get(id)?.layout.area, scale).tip(hit);
+        }
+        let id = mouse.pane_close_hover?;
+        let rect = chrome::pane_close_rect(panes.get(id)?.header?, scale);
+        let keys = keymap::keys(Action::ClosePane).filter(|_| id == panes.focused_id());
+        Some(Tip::new(rect, "Close pane", keys))
+    }
+
+    /// The pointer moved: its button's tooltip is to come, or goes away.
+    fn update_tip(&mut self) {
+        let now = Instant::now();
+        let shown = self.mouse.rest.shows(now);
+        let anchor = self.tip_under_pointer().map(|tip| tip.anchor);
+        self.mouse.rest.moved(anchor, now);
+        if shown != self.mouse.rest.shows(now) {
+            self.request_redraw();
+        }
+    }
+
+    /// A click or a key hides the tooltip.
+    fn dismiss_tip(&mut self) {
+        if self.mouse.rest.shows(Instant::now()) {
+            self.request_redraw();
+        }
+        self.mouse.rest.dismiss();
+    }
+
     fn pane_close_at(&self, x: f32, y: f32) -> Option<PaneId> {
         let scale = self.ui.as_ref()?.window.scale_factor() as f32;
         self.tabs.active()?.panes.iter().find_map(|(id, pane)| {
@@ -984,6 +1064,7 @@ impl App {
     /// The search bar has the keyboard.
     fn search_focused(&self) -> bool {
         self.files_focused.is_none()
+            && !self.sidebar.typing()
             && self.focused_pane().and_then(|p| p.search.as_ref()).is_some_and(|s| s.focused)
     }
 
@@ -1000,6 +1081,7 @@ impl App {
     fn open_search(&mut self) {
         let Some(tab) = self.tabs.active_mut() else { return };
         let pane = tab.panes.focused_mut();
+        self.sidebar.search.focused = false;
         match &mut pane.search {
             Some(search) => search.focused = true,
             None => {
@@ -1154,6 +1236,10 @@ impl App {
         // The text may have moved under a still pointer.
         self.update_link_hover();
         let searching = self.search_focused();
+        let now = Instant::now();
+        self.tip_shown = self.mouse.rest.shows(now);
+        // Not when its button moved away from under the pointer.
+        let tip = self.tip_under_pointer().filter(|tip| self.mouse.rest.shows_on(tip.anchor, now));
         let Some(ui) = &mut self.ui else { return };
         let started = Instant::now();
         self.pacer.last_frame = started;
@@ -1231,6 +1317,7 @@ impl App {
                     cursor_visible: is_focused
                         && cursor_visible
                         && self.files_focused.is_none()
+                        && !self.sidebar.typing()
                         && !searching,
                     search_cursor: is_focused && cursor_visible && searching,
                     search_hover: search_hover.filter(|(on, _)| *on == id).map(|(_, hit)| hit),
@@ -1287,13 +1374,14 @@ impl App {
         let files_focused = self.files_focused;
         let files_hover = self.mouse.files_hover;
         let files_notice = self.files_notice.as_ref();
+        let tip = tip.as_ref();
         let dialog = self.dialog.as_ref();
         let size = ui.renderer.size();
         let window_area = Rect::new(0.0, 0.0, size.width as f32, size.height as f32);
         ui.renderer.render(theme.background, |p: &mut Painter<'_>| {
             chrome.paint(p, theme, &views, state);
             if let Some(area) = sidebar_area {
-                sidebar.paint(p, theme, area, scale);
+                sidebar.paint(p, theme, area, scale, cursor_visible);
             }
             for (panel, files, area, layout) in &panels {
                 // The line between the panes and the panel.
@@ -1322,15 +1410,13 @@ impl App {
                     p.rounded_rect(frame.pane.layout.pane, 0.0, theme.background, UNFOCUSED_DIM);
                 }
             }
-            // The bubble over a file tab, above everything but notices.
-            for (panel, files, _, layout) in &panels {
-                let hover = files_hover.filter(|(on, _)| on == panel).map(|(_, hit)| hit);
-                files.paint_tooltip(p, theme, layout, scale, hover);
-            }
             if let Some(error) = config_error {
                 chrome::paint_notice(p, theme, content, scale, "Settings not applied", error);
             } else if let Some((title, detail)) = files_notice {
                 chrome::paint_notice(p, theme, content, scale, title, detail);
+            }
+            if let Some(tip) = tip {
+                tip.paint(p, theme, window_area, scale);
             }
             if let Some((_, _, dialog)) = dialog {
                 dialog.paint(p, theme, window_area, scale);
@@ -1475,7 +1561,7 @@ impl App {
                 let copied = self.copy_selection();
                 if copied {
                     // Done.
-                } else if self.search_focused() {
+                } else if self.search_focused() || self.sidebar.typing() {
                     // Nothing to copy, and the program is not the target.
                 } else if self.at_prompt() {
                     // Like Warp: Ctrl+C at the prompt clears the line.
@@ -1499,6 +1585,7 @@ impl App {
             Action::FontSmaller => self.set_font_size(self.font_size - 1.0),
             Action::FontReset => self.set_font_size(self.config.font.size),
             Action::Find => self.open_search(),
+            Action::FindInFiles => self.open_file_search(),
             Action::OpenSettings => crate::settings::open(),
             Action::ToggleSidebar => self.toggle_sidebar(),
         }
@@ -1580,6 +1667,109 @@ impl App {
         self.relayout();
     }
 
+    /// Shows the search in the files, with the keyboard in its box.
+    fn open_file_search(&mut self) {
+        if !self.sidebar.open {
+            self.toggle_sidebar();
+        }
+        self.sidebar.view = SidebarView::Search;
+        self.sidebar.search.focused = true;
+        self.files_focused = None;
+        // The files may have changed since the last time.
+        self.search_files();
+        self.blink.reset(Instant::now());
+        self.request_redraw();
+    }
+
+    /// Starts the search in the files of the sidebar's folder.
+    fn search_files(&mut self) {
+        let Some(root) = self.sidebar.root().map(Path::to_path_buf) else { return };
+        let proxy = self.proxy.clone();
+        self.sidebar.search.start(root, move |batch| {
+            // Fails only while shutting down.
+            let _ = proxy.send_event(AppEvent::FoundInFiles(batch));
+        });
+    }
+
+    /// A key while the box of the search in the files has the keyboard.
+    fn on_file_search_key(&mut self, key: EditorKey) {
+        let scale = self.ui.as_ref().map_or(1.0, |ui| ui.window.scale_factor() as f32);
+        let body = self.sidebar_area().map(|area| Sidebar::body(area, scale));
+        let search = &mut self.sidebar.search;
+        let before = search.query.text().to_owned();
+        match key {
+            EditorKey::Submit => {
+                if let Some(target) = search.open_selected() {
+                    self.open_target(&target);
+                }
+            }
+            EditorKey::Up | EditorKey::Down => {
+                if let Some(body) = body {
+                    search.step(key == EditorKey::Down, body, scale);
+                }
+            }
+            // Back to the terminal; the results stay.
+            EditorKey::Edit(Edit::Clear) => search.focused = false,
+            EditorKey::Insert(text) => search.query.insert(&text),
+            EditorKey::Edit(edit) => search.query.apply(edit),
+            EditorKey::Tab | EditorKey::BackTab => {}
+        }
+        if self.sidebar.search.query.text() != before {
+            self.search_files();
+        }
+        self.blink.reset(Instant::now());
+        self.request_redraw();
+    }
+
+    /// Opens the file of a result at its line.
+    fn open_target(&mut self, target: &Target) {
+        self.open_file(&target.path);
+        let panel = Panel::for_path(&target.path);
+        if let Some((_, layout)) = self.panel_layout(panel)
+            && let Some(tab) = self.tabs.active_mut()
+        {
+            tab.panel_mut(panel).go_to(target.line, target.range.clone(), &layout);
+        }
+    }
+
+    /// A click in the sidebar, which fills `area`.
+    fn on_sidebar_press(&mut self, area: Rect, scale: f32, x: f32, y: f32) {
+        match Sidebar::button_at(area, scale, x, y) {
+            Some(sidebar::Button::Show(SidebarView::Search)) => self.open_file_search(),
+            Some(sidebar::Button::Show(view)) => {
+                self.sidebar.view = view;
+                self.request_redraw();
+            }
+            Some(sidebar::Button::Close) => self.toggle_sidebar(),
+            None if self.sidebar.view == SidebarView::Files => {
+                if let Some(row) = self.sidebar.row_at(area, scale, x, y) {
+                    self.on_sidebar_click(row);
+                }
+            }
+            None => {
+                let body = Sidebar::body(area, scale);
+                match self.sidebar.search.hit(body, scale, x, y) {
+                    Some(file_search::Hit::Query) => {
+                        self.sidebar.search.focused = true;
+                        self.files_focused = None;
+                        self.blink.reset(Instant::now());
+                    }
+                    Some(button @ (file_search::Hit::Case | file_search::Hit::Regex)) => {
+                        self.sidebar.search.toggle(button);
+                        self.search_files();
+                    }
+                    Some(file_search::Hit::Row(row)) => {
+                        if let Some(target) = self.sidebar.search.click(row) {
+                            self.open_target(&target);
+                        }
+                    }
+                    None => {}
+                }
+                self.request_redraw();
+            }
+        }
+    }
+
     /// The folder of the focused shell: from its prompt when the shell
     /// integration reports it, else where new shells start.
     fn focused_folder(&self) -> Option<PathBuf> {
@@ -1610,6 +1800,9 @@ impl App {
             let moved = self.focused_folder().is_some_and(|root| self.sidebar.set_root(root));
             if finished && !moved {
                 self.sidebar.refresh();
+            }
+            if moved && self.sidebar.view == SidebarView::Search {
+                self.search_files();
             }
             redraw |= moved || finished;
         }
@@ -1643,6 +1836,7 @@ impl App {
         let was_empty = files.is_empty();
         files.open(path);
         self.files_focused = Some(panel);
+        self.sidebar.search.focused = false;
         self.blink.reset(Instant::now());
         if was_empty {
             // The panes give it room.
@@ -1889,6 +2083,10 @@ impl App {
             self.paste_image();
             return;
         };
+        if self.sidebar.typing() {
+            self.on_file_search_key(EditorKey::Insert(text));
+            return;
+        }
         if self.search_focused() {
             self.on_search_key(EditorKey::Insert(text));
             return;
@@ -1919,7 +2117,11 @@ impl App {
     /// An image cannot go through a terminal: Claude Code reads it from the
     /// clipboard itself when it gets Alt+V. Other programs get nothing.
     fn paste_image(&self) {
-        if self.at_prompt() || self.search_focused() || !clipboard_has_image() {
+        if self.at_prompt()
+            || self.search_focused()
+            || self.sidebar.typing()
+            || !clipboard_has_image()
+        {
             return;
         }
         let Some(pane) = self.focused_pane() else { return };
@@ -1956,6 +2158,7 @@ impl App {
     }
 
     fn on_mouse_button(&mut self, state: ElementState, button: MouseButton) {
+        self.dismiss_tip();
         // A question waits: only its buttons take clicks.
         if self.dialog.is_some() {
             let (x, y) = (self.mouse.position.x as f32, self.mouse.position.y as f32);
@@ -2012,11 +2215,11 @@ impl App {
                             && area.contains(x, y)
                         {
                             let scale = window.scale_factor() as f32;
-                            if let Some(row) = self.sidebar.row_at(area, scale, x, y) {
-                                self.on_sidebar_click(row);
-                            }
+                            self.on_sidebar_press(area, scale, x, y);
                             return;
                         }
+                        // A click anywhere else takes the keyboard there.
+                        self.sidebar.search.focused = false;
                         if let Some((panel, layout)) = self.panel_at(x, y) {
                             self.on_files_press(panel, &layout, x, y);
                             return;
@@ -2218,11 +2421,21 @@ impl App {
             self.mouse.hover = hover;
             self.request_redraw();
         }
-        let sidebar_row = self
-            .sidebar_area()
-            .and_then(|area| self.sidebar.row_at(area, scale, x, y))
-            .filter(|_| resize.is_none());
-        if self.sidebar.set_hover(sidebar_row) {
+        let area = self.sidebar_area().filter(|_| resize.is_none());
+        let button = area.and_then(|area| Sidebar::button_at(area, scale, x, y));
+        let mut changed = self.sidebar.set_button_hover(button);
+        changed |= match self.sidebar.view {
+            SidebarView::Files => {
+                let row = area.and_then(|area| self.sidebar.row_at(area, scale, x, y));
+                self.sidebar.set_hover(row)
+            }
+            SidebarView::Search => {
+                let search = &mut self.sidebar.search;
+                let hit = area.and_then(|area| search.hit(Sidebar::body(area, scale), scale, x, y));
+                search.set_hover(hit)
+            }
+        };
+        if changed {
             self.request_redraw();
         }
         // Only the buttons change when hovered: text under the pointer does not.
@@ -2310,7 +2523,13 @@ impl App {
             && area.contains(x, y)
         {
             let scale = ui.window.scale_factor() as f32;
-            self.sidebar.scroll(whole, area, scale);
+            match self.sidebar.view {
+                SidebarView::Files => self.sidebar.scroll(whole, area, scale),
+                SidebarView::Search => {
+                    let body = Sidebar::body(area, scale);
+                    self.sidebar.search.scroll(whole, body, scale);
+                }
+            }
             self.request_redraw();
             return;
         }
@@ -2443,6 +2662,10 @@ impl ApplicationHandler<AppEvent> for App {
         match event {
             AppEvent::Session(id, event) => self.handle_session_event(id, event),
             AppEvent::ConfigChanged => self.reload_config(),
+            AppEvent::FoundInFiles(batch) => {
+                self.sidebar.search.receive(batch);
+                self.request_redraw();
+            }
         }
     }
 
@@ -2472,6 +2695,7 @@ impl ApplicationHandler<AppEvent> for App {
                 if event.state != ElementState::Pressed {
                     return;
                 }
+                self.dismiss_tip();
                 if let Some((_, _, dialog)) = &mut self.dialog {
                     if let Some(choice) = dialog.key(&event.logical_key, self.modifiers) {
                         self.on_dialog_choice(choice);
@@ -2506,6 +2730,14 @@ impl ApplicationHandler<AppEvent> for App {
                     self.run_action(action);
                     return;
                 }
+                if self.sidebar.typing() {
+                    let text = event.text.as_ref().map(|t| t.as_str());
+                    if let Some(key) = keymap::editor_key(&event.logical_key, text, self.modifiers)
+                    {
+                        self.on_file_search_key(key);
+                    }
+                    return;
+                }
                 if self.search_focused() {
                     let text = event.text.as_ref().map(|t| t.as_str());
                     if let Some(key) = keymap::editor_key(&event.logical_key, text, self.modifiers)
@@ -2531,14 +2763,23 @@ impl ApplicationHandler<AppEvent> for App {
             WindowEvent::MouseInput { state, button, .. } => {
                 self.on_mouse_button(state, button);
             }
-            WindowEvent::CursorMoved { position, .. } => self.on_cursor_moved(position),
+            WindowEvent::CursorMoved { position, .. } => {
+                self.on_cursor_moved(position);
+                self.update_tip();
+            }
             WindowEvent::CursorLeft { .. } => {
+                self.sidebar.set_button_hover(None);
+                self.sidebar.set_hover(None);
+                self.sidebar.search.set_hover(None);
+                self.mouse.files_hover = None;
+                self.mouse.search_hover = None;
+                self.mouse.pane_close_hover = None;
+                self.mouse.rest = Rest::default();
                 // Nowhere: Ctrl must not light up a link the pointer left.
                 self.mouse.position = PhysicalPosition::new(-1.0, -1.0);
                 self.update_link_hover();
-                if self.mouse.hover.take().is_some() {
-                    self.request_redraw();
-                }
+                self.mouse.hover = None;
+                self.request_redraw();
             }
             WindowEvent::MouseWheel { delta, .. } => self.on_mouse_wheel(delta),
             _ => {}
@@ -2556,13 +2797,21 @@ impl ApplicationHandler<AppEvent> for App {
         // while the shell starts (the cursor shows under the message).
         let now = Instant::now();
         let starting = self.focused_pane().is_some_and(|pane| !pane.ready);
-        let typing = self.at_prompt() || self.files_focused.is_some() || self.search_focused();
+        let typing = self.at_prompt()
+            || self.files_focused.is_some()
+            || self.search_focused()
+            || self.sidebar.typing();
         let blinking = self.focused && (typing || starting);
         if blinking && self.blink.visible(now) != self.cursor_shown {
             self.pacer.pending = true;
         }
+        let tip_at = self.mouse.rest.next_change(now);
+        if self.tip_shown != self.mouse.rest.shows(now) {
+            self.pacer.pending = true;
+        }
         if !self.pacer.pending {
-            match self.blink.next_change(now).filter(|_| blinking) {
+            let blink_at = self.blink.next_change(now).filter(|_| blinking);
+            match blink_at.into_iter().chain(tip_at).min() {
                 Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
                 None => event_loop.set_control_flow(ControlFlow::Wait),
             }

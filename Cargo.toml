@@ -27,14 +27,17 @@ bitflags = "2"
 bytemuck = { version = "1.25", features = ["derive"] }
 dirs = "7"
 env_logger = { version = "0.11", default-features = false, features = ["auto-color"] }
+ignore = "0.4"
 log = "0.4"
 pollster = "1"
 pulldown-cmark = { version = "0.13", default-features = false }
 raw-window-handle = "0.6"
+regex = "1"
 serde = { version = "1", features = ["derive"] }
 softbuffer = "0.4"
 thiserror = "2"
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+unicode-width = "0.2"
 wgpu = "31"
 winit = "0.30"
 

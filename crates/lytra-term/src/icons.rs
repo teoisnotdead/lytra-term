@@ -85,6 +85,29 @@ pub fn markdown(p: &mut Painter<'_>, rect: Rect, size: f32, color: Rgb, bg: Rgb)
     line(p, &g, (11.5, 10.5), (13.5, 8.5), color);
 }
 
+/// The icon of the file at `path`.
+pub fn for_file(
+    p: &mut Painter<'_>,
+    path: &std::path::Path,
+    rect: Rect,
+    size: f32,
+    color: Rgb,
+    bg: Rgb,
+) {
+    if is_markdown(path) {
+        markdown(p, rect, size, color, bg);
+    } else {
+        file(p, rect, size, color, bg);
+    }
+}
+
+/// A magnifying glass.
+pub fn search(p: &mut Painter<'_>, rect: Rect, size: f32, color: Rgb, bg: Rgb) {
+    let g = Grid::new(rect, size);
+    line(p, &g, (10.0, 10.0), (14.0, 14.0), color);
+    outline(p, g.at(1.5, 1.5, 10.5, 10.5), 5.25 * g.u, g.stroke(), color, bg);
+}
+
 /// The sidebar button: a window with its left part split off.
 pub fn sidebar(p: &mut Painter<'_>, rect: Rect, size: f32, color: Rgb, bg: Rgb) {
     let g = Grid::new(rect, size);

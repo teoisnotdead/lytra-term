@@ -151,6 +151,24 @@ impl Painter<'_> {
         pen - x
     }
 
+    /// Draws each character at its column, `cell_w` wide, like the terminal
+    /// grid does: the font's own advance is a fraction off, which adds up
+    /// along a line.
+    pub fn text_in_columns(
+        &mut self,
+        x: f32,
+        y: f32,
+        chars: impl IntoIterator<Item = (usize, char)>,
+        style: TextStyle,
+        cell_w: f32,
+    ) {
+        let (ascent, _) = self.fonts.line_metrics(style.font, style.size);
+        let baseline = (y + ascent).round();
+        for (column, ch) in chars {
+            self.glyph(x + column as f32 * cell_w, baseline, ch, style);
+        }
+    }
+
     /// Draws a single icon, its visible pixels centered in `bounds`.
     pub fn icon(&mut self, bounds: Rect, icon: char, size: f32, color: Rgb) {
         let key = GlyphKey::new(FontKind::Icon, icon, size);

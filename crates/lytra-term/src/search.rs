@@ -8,6 +8,7 @@ use lytra_term_terminal::{TextMatch, TextPoint};
 
 use crate::chrome::{self, ICON_CLOSE, Icon};
 use crate::editor::Editor;
+use crate::tooltip::Tip;
 
 const ICON_UP: Icon = Icon { glyph: '\u{E70E}', fallback: '↑' };
 const ICON_DOWN: Icon = Icon { glyph: '\u{E70D}', fallback: '↓' };
@@ -145,6 +146,16 @@ impl Bar {
             [(self.older, Hit::Older), (self.newer, Hit::Newer), (self.close, Hit::Close)];
         let button = buttons.into_iter().find(|(rect, _)| rect.contains(x, y));
         Some(button.map_or(Hit::Text, |(_, hit)| hit))
+    }
+
+    /// What the button under the pointer does.
+    pub fn tip(&self, hit: Hit) -> Option<Tip> {
+        Some(match hit {
+            Hit::Older => Tip::new(self.older, "Previous result", Some("Enter")),
+            Hit::Newer => Tip::new(self.newer, "Next result", Some("Shift+Enter")),
+            Hit::Close => Tip::new(self.close, "Close", Some("Esc")),
+            Hit::Text => return None,
+        })
     }
 
     pub fn paint(

@@ -15,6 +15,7 @@ use lytra_term_render::{FontKind, Painter, TextStyle};
 use crate::buffer::{self, Buffer, Motion, Pos};
 use crate::chrome;
 use crate::markdown::{self, Markdown, Painted};
+use crate::tooltip::Tip;
 
 /// Files larger than this are not opened.
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -624,6 +625,20 @@ impl Files {
         self.reveal_cursor(layout);
     }
 
+    /// Shows the bytes `range` of `line` in the active file, selected; as
+    /// text, also in the Markdown panel: formatted there are no lines.
+    pub fn go_to(&mut self, line: usize, range: std::ops::Range<usize>, layout: &Layout) {
+        let Some(doc) = self.active_mut() else { return };
+        doc.set_rendered(false);
+        let Some(buffer) = doc.buffer_mut() else { return };
+        buffer.set_cursor(Pos::new(line, range.start), false);
+        buffer.set_cursor(Pos::new(line, range.end), true);
+        // Not at the very top: with some lines before it.
+        doc.scroll = line.min(doc.line_count().saturating_sub(1));
+        doc.scroll = doc.scroll.saturating_sub(layout.visible_lines / 3);
+        self.reveal_cursor(layout);
+    }
+
     pub fn select_word(&mut self, pos: Pos) {
         if let Some(buffer) = self.active_mut().and_then(Doc::buffer_mut) {
             buffer.select_word(pos);
@@ -682,35 +697,22 @@ impl Files {
         self.paint_body(p, theme, layout, scale, mono, focused && cursor_on);
     }
 
-    /// Where the file of the tab under the pointer is, in a bubble under
-    /// it. Drawn after every panel, so nothing covers it.
-    pub fn paint_tooltip(
-        &self,
-        p: &mut Painter<'_>,
-        theme: &Theme,
-        layout: &Layout,
-        scale: f32,
-        hover: Option<Hit>,
-    ) {
-        let s = |v: f32| (v * scale).round();
-        let Some(Hit::Tab(i) | Hit::CloseTab(i)) = hover else { return };
-        let (Some(text), Some((body, _))) = (self.tooltip(i), layout.tabs.get(i)) else {
-            return;
-        };
-        let style =
-            TextStyle { font: FontKind::Ui, size: s(TITLE_FONT_SIZE), color: theme.foreground };
-        let width = p.measure(&text, style);
-        let (pad, h) = (s(8.0), p.line_height(style) + s(10.0));
-        let w = width + 2.0 * pad;
-        let right = layout.header.x + layout.header.w - s(4.0);
-        let x = body.x.min(right - w).max(layout.header.x + s(4.0));
-        let y = layout.header.y + layout.header.h + s(4.0);
-        let tip = Rect::new(x, y, w, h);
-        // Light on dark, like Warp's: the theme's colors swapped, so it
-        // stands out in any theme.
-        p.rounded_rect(tip, s(5.0), theme.foreground.mix(theme.background, 0.1), 1.0);
-        let text_y = y + ((h - p.line_height(style)) / 2.0).round();
-        p.text(x + pad, text_y, &text, TextStyle { color: theme.background, ..style });
+    /// What the button under the pointer does, or where the file of the tab
+    /// under it is.
+    pub fn tip(&self, layout: &Layout, hit: Hit) -> Option<Tip> {
+        Some(match hit {
+            Hit::Tab(i) => Tip::new(layout.tabs.get(i)?.0, self.tooltip(i)?, None),
+            Hit::CloseTab(i) => {
+                // The shortcut closes the file being shown.
+                let keys = (i == self.active).then_some("Ctrl+W");
+                Tip::new(layout.tabs.get(i)?.1, "Close file", keys)
+            }
+            Hit::ClosePanel => {
+                let keys = self.title_only().then_some("Ctrl+W");
+                Tip::new(layout.panel_close, "Close panel", keys)
+            }
+            Hit::Mode(_) | Hit::Text(_) | Hit::Link(_) | Hit::Panel => return None,
+        })
     }
 
     /// The text of the active file, or its formatted view. `show_cursor`: the
@@ -797,9 +799,9 @@ impl Files {
             let number_x = layout.gutter_right - char_w * number.len() as f32;
             p.text(number_x, y + dy, &number, number_style);
 
-            let shown: String = buffer::expand_tabs(line).chars().skip(doc.hscroll).collect();
-            if !shown.is_empty() && layout.text_w > 0.0 {
-                p.text_clipped(layout.text_x, y + dy, &shown, mono, layout.text_w);
+            if layout.text_w > 0.0 {
+                let shown = buffer::visible_columns(line, doc.hscroll, layout.visible_cols);
+                p.text_in_columns(layout.text_x, y + dy, shown, mono, char_w);
             }
         }
 

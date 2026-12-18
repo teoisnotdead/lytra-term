@@ -18,9 +18,12 @@ lytra-term-core.workspace = true
 lytra-term-render.workspace = true
 lytra-term-terminal.workspace = true
 env_logger.workspace = true
+ignore.workspace = true
 log.workspace = true
 pulldown-cmark.workspace = true
 dirs.workspace = true
+regex.workspace = true
+unicode-width.workspace = true
 winit.workspace = true
 
 [target.'cfg(windows)'.dependencies]

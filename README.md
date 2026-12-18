@@ -26,7 +26,8 @@ webview.
 - [x] Markdown formateado en un panel aparte: los `.md` se abren a la derecha con títulos, listas y tareas, citas, código, tablas y enlaces (los web abren el navegador, los relativos se abren aquí, los `#` saltan al título). El selector **Rendered / Raw** muestra el texto para editarlo y guardarlo
 - [x] Enlaces en la salida de la terminal: con `Ctrl` se subrayan y `Ctrl` + clic los abre en el navegador, aunque ocupen varias líneas
 - [x] Programas a pantalla completa (Claude Code, vim, less): se ven completos, con la caja de entrada reducida a una franja, y reciben la rueda del ratón
-- [ ] Búsqueda global
+- [x] Al dejar el ratón sobre un botón o una pestaña, un mensaje dice qué hace y su atajo
+- [x] Búsqueda global en la barra lateral (icono de la lupa o `Ctrl+Shift+F`): busca en los archivos de la carpeta mientras escribes, sin los que ignora `.gitignore`; un clic en un resultado abre el archivo en esa línea. `Aa` distingue mayúsculas y `.*` busca con expresiones regulares
 - [x] Bloques estilo Warp en PowerShell: cabecera con carpeta, rama git y duración; fondo rojo si falla
 - [x] La pestaña muestra la carpeta actual
 - [x] Caja de entrada abajo estilo Warp: chips de carpeta y rama git, Ctrl+C limpia
@@ -59,6 +60,7 @@ cargo run --release  # el ejecutable final, con LTO: ~1 min tras cada cambio
 | `Shift+RePág` / `Shift+AvPág` | Desplazar historial |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0`, o `Ctrl` + rueda | Agrandar / achicar / restablecer fuente |
 | `Ctrl+F` | Buscar en la salida del panel. `Enter` / `↑` va al resultado anterior (hacia arriba), `Shift+Enter` / `↓` al siguiente, `Esc` cierra. En programas a pantalla completa (vim, less) la tecla es del programa |
+| `Ctrl+Shift+F` | Buscar en los archivos de la carpeta. `↑` / `↓` eligen un resultado, `Enter` lo abre, `Esc` vuelve a la terminal |
 | `Ctrl+Shift+B` o el botón de arriba a la izquierda | Mostrar u ocultar el explorador de archivos |
 | `Ctrl+,` o el engranaje de la barra | Abrir los ajustes (`config.toml`; si no existe, se crea con todas las opciones comentadas) |
 | `↑` / `↓` (caja de entrada) | Abrir el historial (filtrado por lo escrito) y moverse; `Enter` lo pone en la línea |

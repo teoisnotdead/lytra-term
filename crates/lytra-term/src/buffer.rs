@@ -4,6 +4,7 @@
 //! records what undoes it. Pure state, no drawing (see `files.rs`).
 
 use std::cmp::Ordering;
+use unicode_width::UnicodeWidthChar;
 
 /// Width of a tab, in columns.
 pub const TAB_WIDTH: usize = 4;
@@ -507,7 +508,11 @@ fn end_of(start: Pos, text: &str) -> Pos {
 
 /// Screen column after `ch` when it starts at `width`.
 fn advance(width: usize, ch: char) -> usize {
-    if ch == '\t' { width + TAB_WIDTH - width % TAB_WIDTH } else { width + 1 }
+    if ch == '\t' {
+        return width + TAB_WIDTH - width % TAB_WIDTH;
+    }
+    // 2 for CJK and emoji, 0 for accents that go on the letter before.
+    width + ch.width().unwrap_or(1)
 }
 
 /// Screen columns `text` takes, tabs expanded.
@@ -515,28 +520,45 @@ pub fn display_width(text: &str) -> usize {
     text.chars().fold(0, advance)
 }
 
-/// `text` with its tabs expanded to spaces, as drawn.
-pub fn expand_tabs(text: &str) -> String {
-    if !text.contains('\t') {
-        return text.to_owned();
-    }
-    let mut out = String::with_capacity(text.len() + 8);
-    let mut width = 0;
-    for ch in text.chars() {
-        let next = advance(width, ch);
-        if ch == '\t' {
-            out.extend(std::iter::repeat_n(' ', next - width));
-        } else {
-            out.push(ch);
+/// The characters of `line` shown in a view `cols` wide that starts at
+/// column `from`, with their column in it. The last one is "…" when the line
+/// goes on.
+pub fn visible_columns(line: &str, from: usize, cols: usize) -> Vec<(usize, char)> {
+    let goes_on = display_width(line) > from + cols;
+    let end = from + if goes_on { cols.saturating_sub(1) } else { cols };
+    let mut shown = Vec::new();
+    let mut column = 0;
+    for ch in line.chars() {
+        let next = advance(column, ch);
+        if next > end {
+            break;
         }
-        width = next;
+        if column >= from && ch != '\t' {
+            let mark = next == column;
+            shown.push(((column - from).saturating_sub(usize::from(mark)), ch));
+        }
+        column = next;
     }
-    out
+    if goes_on && cols > 0 {
+        shown.push((cols - 1, '…'));
+    }
+    shown
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visible_columns_match_the_cursor_columns() {
+        assert_eq!(visible_columns("a\tb", 0, 9), [(0, 'a'), (TAB_WIDTH, 'b')]);
+        assert_eq!(visible_columns("abcdef", 2, 3), [(0, 'c'), (1, 'd'), (2, '…')]);
+        assert_eq!(visible_columns("abcde", 2, 3), [(0, 'c'), (1, 'd'), (2, 'e')]);
+        let b = Buffer::from_text("日b");
+        let after = b.column(Pos::new(0, "日".len()));
+        assert_eq!(visible_columns("日b", 0, 9), [(0, '日'), (after, 'b')]);
+        assert!(visible_columns("abc", 0, 0).iter().all(|(_, ch)| *ch != '…'));
+    }
 
     fn text(b: &Buffer) -> String {
         b.lines().join("\n")
@@ -676,7 +698,7 @@ mod tests {
 
     #[test]
     fn tabs_expand_to_the_next_stop() {
-        assert_eq!(expand_tabs("\tx\tyz"), "    x   yz");
+        assert_eq!(visible_columns("\tx\tyz", 0, 20), [(4, 'x'), (8, 'y'), (9, 'z')]);
         assert_eq!(display_width("ab\t"), 4);
     }
 }

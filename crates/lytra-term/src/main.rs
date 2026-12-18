@@ -10,7 +10,9 @@ mod chrome;
 mod complete;
 mod dialog;
 mod editor;
+mod file_search;
 mod files;
+mod find_files;
 mod highlight;
 mod history;
 mod icons;
@@ -24,6 +26,7 @@ mod search;
 mod settings;
 mod sidebar;
 mod tabs;
+mod tooltip;
 
 use anyhow::Context;
 use lytra_term_config::Config;
