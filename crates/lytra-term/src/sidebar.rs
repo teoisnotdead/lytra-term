@@ -7,8 +7,10 @@
 //! unit-tested; only [`Sidebar::paint`] draws.
 
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use ignore::WalkBuilder;
 use lytra_term_config::Theme;
 use lytra_term_core::Rect;
 use lytra_term_render::{FontKind, Painter, TextStyle};
@@ -40,6 +42,8 @@ pub struct Row {
     pub depth: usize,
     pub is_dir: bool,
     pub expanded: bool,
+    /// Left out by `.gitignore`, itself or a folder it is in: shown dimmed.
+    pub ignored: bool,
 }
 
 /// What the sidebar shows.
@@ -170,27 +174,39 @@ impl Sidebar {
             .file_name()
             .map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned());
         let expanded = self.expanded.contains(&root);
-        self.rows.push(Row { path: root.clone(), name, depth: 0, is_dir: true, expanded });
+        self.rows.push(Row {
+            path: root.clone(),
+            name,
+            depth: 0,
+            is_dir: true,
+            expanded,
+            ignored: false,
+        });
         if expanded {
-            self.push_children(&root, 1);
+            self.push_children(&root, 1, false);
         }
         self.scroll = self.scroll.min(self.rows.len().saturating_sub(1));
         self.hover = None;
     }
 
-    fn push_children(&mut self, dir: &Path, depth: usize) {
+    /// `dir_ignored`: the folder is ignored, and so is all that is in it.
+    fn push_children(&mut self, dir: &Path, depth: usize, dir_ignored: bool) {
+        // No need to look inside an ignored folder, often a huge one.
+        let kept = if dir_ignored { HashSet::new() } else { not_ignored(dir) };
         for (path, is_dir) in list_dir(dir) {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
             let expanded = is_dir && self.expanded.contains(&path);
+            let ignored = path.file_name().is_none_or(|name| !kept.contains(name));
             self.rows.push(Row {
                 path: path.clone(),
                 name: name.unwrap_or_default(),
                 depth,
                 is_dir,
                 expanded,
+                ignored,
             });
             if expanded {
-                self.push_children(&path, depth + 1);
+                self.push_children(&path, depth + 1, ignored);
             }
         }
     }
@@ -280,17 +296,23 @@ impl Sidebar {
                 theme.background
             };
 
+            let (text, icon) = if row.ignored {
+                (theme.muted.mix(behind, 0.25), theme.muted.mix(behind, 0.5))
+            } else {
+                (theme.foreground, theme.muted)
+            };
+
             let mut x = area.x + s(LEFT_PAD) + row.depth as f32 * s(INDENT);
             let slot = |x: f32| Rect::new(x, y, icon_box, row_h);
             if row.is_dir {
-                icons::chevron(p, slot(x), s(14.0), row.expanded, theme.muted);
+                icons::chevron(p, slot(x), s(14.0), row.expanded, icon);
             }
             x += icon_box;
             let (icon_rect, size) = (slot(x), s(15.0));
             if row.is_dir {
-                icons::folder(p, icon_rect, size, theme.muted, behind);
+                icons::folder(p, icon_rect, size, icon, behind);
             } else {
-                icons::for_file(p, &row.path, icon_rect, size, theme.muted, behind);
+                icons::for_file(p, &row.path, icon_rect, size, icon, behind);
             }
             x += icon_box + s(6.0);
             if x < right {
@@ -298,7 +320,7 @@ impl Sidebar {
                     x,
                     y + ((row_h - text_h) / 2.0).round(),
                     &row.name,
-                    style,
+                    TextStyle { color: text, ..style },
                     right - x,
                 );
             }
@@ -324,6 +346,21 @@ fn list_dir(dir: &Path) -> Vec<(PathBuf, bool)> {
         (!is_dir, name)
     });
     items
+}
+
+/// The names in `dir` that git's ignore files, there or in the folders above,
+/// do not leave out.
+fn not_ignored(dir: &Path) -> HashSet<OsString> {
+    WalkBuilder::new(dir)
+        .max_depth(Some(1))
+        .hidden(false)
+        .ignore(false)
+        .require_git(false)
+        .build()
+        .flatten()
+        .filter(|entry| entry.depth() == 1)
+        .map(|entry| entry.file_name().to_owned())
+        .collect()
 }
 
 #[cfg(test)]
@@ -375,6 +412,30 @@ mod tests {
 
         sidebar.click(src);
         assert_eq!(names(&sidebar).len(), 6, "closed again");
+    }
+
+    #[test]
+    fn what_gitignore_leaves_out_is_marked() {
+        let root = temp_tree("ignored");
+        std::fs::write(root.join(".gitignore"), "/assets/\n*.txt\n!keep.txt\ndeep.rs\n")
+            .expect("file");
+        for file in ["keep.txt", "assets/logo.svg"] {
+            std::fs::write(root.join(file), "").expect("file");
+        }
+        let mut sidebar = Sidebar::default();
+        sidebar.set_root(root.clone());
+        for folder in ["assets", "src", "inner"] {
+            let row = sidebar.rows().iter().position(|r| r.name == folder).expect("folder");
+            sidebar.click(row);
+        }
+        let ignored = |sidebar: &Sidebar| -> Vec<String> {
+            sidebar.rows().iter().filter(|r| r.ignored).map(|r| r.name.clone()).collect()
+        };
+        assert_eq!(ignored(&sidebar), ["assets", "logo.svg", "deep.rs", "b.txt"]);
+
+        // The rules of the folders above count too.
+        sidebar.set_root(root.join("src/inner"));
+        assert_eq!(ignored(&sidebar), ["deep.rs"]);
     }
 
     #[test]
