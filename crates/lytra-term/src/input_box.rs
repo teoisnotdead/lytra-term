@@ -370,9 +370,14 @@ fn paint_menu(p: &mut Painter<'_>, theme: &Theme, b: &BoxView<'_>, menu: &Menu, 
             p.rounded_rect(outer, s(3.0), theme.border, 1.0);
             let fill = Rect::new(x + 1.0, key_y + 1.0, key_w - 2.0, key_h - 2.0);
             p.rounded_rect(fill, s(2.0), theme.surface, 1.0);
-            let tw = p.measure(key, key_style);
-            let ty = key_y + ((key_h - p.line_height(key_style)) / 2.0).round();
-            p.text(x + ((key_w - tw) / 2.0).round(), ty, key, key_style);
+            // Arrows are drawn: the font's are tiny.
+            if let arrow @ ("↑" | "↓") = *key {
+                crate::icons::arrow(p, outer, s(12.0), arrow == "↑", theme.foreground);
+            } else {
+                let tw = p.measure(key, key_style);
+                let ty = key_y + ((key_h - p.line_height(key_style)) / 2.0).round();
+                p.text(x + ((key_w - tw) / 2.0).round(), ty, key, key_style);
+            }
             x += key_w + s(4.0);
         }
         let ty = footer_y + ((footer_h - p.line_height(small)) / 2.0).round();

@@ -127,3 +127,13 @@ pub fn chevron(p: &mut Painter<'_>, rect: Rect, size: f32, open: bool, color: Rg
         line(p, &g, (9.5, 8.0), (6.0, 11.5), color);
     }
 }
+
+/// An arrow pointing up, or down when not `up`: for key hints.
+pub fn arrow(p: &mut Painter<'_>, rect: Rect, size: f32, up: bool, color: Rgb) {
+    let g = Grid::new(rect, size);
+    let (tip, tail) = if up { (3.5, 12.5) } else { (12.5, 3.5) };
+    let head = if up { tip + 4.0 } else { tip - 4.0 };
+    line(p, &g, (8.0, tip), (8.0, tail), color);
+    line(p, &g, (4.0, head), (8.0, tip), color);
+    line(p, &g, (8.0, tip), (12.0, head), color);
+}
