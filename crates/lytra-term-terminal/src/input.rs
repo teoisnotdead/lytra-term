@@ -59,8 +59,26 @@ pub struct InputMode {
     /// A full-screen program (vim, less) is showing: the mouse wheel should
     /// send arrow keys instead of scrolling the history.
     pub alternate_scroll: bool,
-    /// The program asked for the mouse: the wheel goes to it as such.
+    /// The program asked for the mouse: clicks and the wheel go to it.
     pub mouse: Option<MouseReport>,
+    /// It also wants the movement while a button is held.
+    pub mouse_drag: bool,
+    /// And the movement with no button held.
+    pub mouse_motion: bool,
+}
+
+/// What the mouse did, for the left button and the wheel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseEvent {
+    Press,
+    Release,
+    /// Moved with the button held.
+    Drag,
+    /// Moved with no button held.
+    Move,
+    /// One notch of the wheel.
+    WheelUp,
+    WheelDown,
 }
 
 /// How a program wants to hear about the mouse.
@@ -97,21 +115,31 @@ pub fn encode_paste(text: &str, mode: InputMode) -> Vec<u8> {
     }
 }
 
-/// Bytes that report one notch of the wheel over a cell (from 0), or `None`
-/// when the cell is out of reach of the encoding.
-pub fn encode_wheel(
-    up: bool,
+/// Bytes that report the mouse over a cell (from 0), or `None` when the
+/// cell is out of reach of the encoding.
+pub fn encode_mouse(
+    event: MouseEvent,
     col: u16,
     row: u16,
     mods: Modifiers,
     report: MouseReport,
 ) -> Option<Vec<u8>> {
     let mods = 4 * u8::from(mods.shift) + 8 * u8::from(mods.alt) + 16 * u8::from(mods.ctrl);
-    let button = if up { 64 } else { 65 } + mods;
+    let button = mods
+        + match (event, report) {
+            // The old encoding does not say which button was released.
+            (MouseEvent::Release, MouseReport::Legacy) => 3,
+            (MouseEvent::Press | MouseEvent::Release, _) => 0,
+            (MouseEvent::Drag, _) => 32,
+            (MouseEvent::Move, _) => 35,
+            (MouseEvent::WheelUp, _) => 64,
+            (MouseEvent::WheelDown, _) => 65,
+        };
     match report {
         MouseReport::Sgr => {
             let (col, row) = (u32::from(col) + 1, u32::from(row) + 1);
-            Some(format!("\x1b[<{button};{col};{row}M").into_bytes())
+            let end = if event == MouseEvent::Release { 'm' } else { 'M' };
+            Some(format!("\x1b[<{button};{col};{row}{end}").into_bytes())
         }
         MouseReport::Legacy => {
             let cell = |n: u16| u8::try_from(n).ok()?.checked_add(33);
@@ -167,6 +195,10 @@ fn prefix_alt(mut bytes: Vec<u8>, alt: bool) -> Vec<u8> {
 fn encode_named(key: NamedKey, mods: Modifiers, mode: InputMode) -> Option<Vec<u8>> {
     let param = mods.xterm_param();
     let bytes = match key {
+        // A new line in programs that edit text of several lines, such as
+        // Claude Code. They are told apart by their bracketed paste: to the
+        // others these are just Enter.
+        NamedKey::Enter if (mods.shift || mods.ctrl) && mode.bracketed_paste => b"\x1b\r".to_vec(),
         NamedKey::Enter => prefix_alt(b"\r".to_vec(), mods.alt),
         NamedKey::Escape => prefix_alt(b"\x1b".to_vec(), mods.alt),
         NamedKey::Space if mods.ctrl => prefix_alt(vec![0], mods.alt),
@@ -228,6 +260,8 @@ mod tests {
         bracketed_paste: false,
         alternate_scroll: false,
         mouse: None,
+        mouse_drag: false,
+        mouse_motion: false,
     };
 
     fn key(k: Key<'_>, m: Modifiers) -> Vec<u8> {
@@ -275,12 +309,29 @@ mod tests {
     }
 
     #[test]
-    fn wheel_reports() {
+    fn shift_enter_is_a_new_line_where_text_has_several() {
+        let shift = Modifiers { shift: true, ..NONE };
+        let editing = InputMode { bracketed_paste: true, ..NORMAL };
+        let enter = Key::Named(NamedKey::Enter);
+        assert_eq!(encode_key(enter, shift, editing), Some(b"\x1b\r".to_vec()));
+        assert_eq!(encode_key(enter, CTRL, editing), Some(b"\x1b\r".to_vec()));
+        assert_eq!(encode_key(enter, NONE, editing), Some(b"\r".to_vec()));
+        assert_eq!(encode_key(enter, shift, NORMAL), Some(b"\r".to_vec()));
+    }
+
+    #[test]
+    fn mouse_reports() {
+        use MouseEvent::{Drag, Move, Press, Release, WheelDown, WheelUp};
         use MouseReport::{Legacy, Sgr};
-        assert_eq!(encode_wheel(true, 0, 4, NONE, Sgr), Some(b"\x1b[<64;1;5M".to_vec()));
-        assert_eq!(encode_wheel(false, 299, 0, ALT, Sgr), Some(b"\x1b[<73;300;1M".to_vec()));
-        assert_eq!(encode_wheel(true, 0, 1, NONE, Legacy), Some(b"\x1b[M\x60\x21\x22".to_vec()));
-        assert_eq!(encode_wheel(true, 223, 0, NONE, Legacy), None);
+        assert_eq!(encode_mouse(Press, 4, 20, NONE, Sgr), Some(b"\x1b[<0;5;21M".to_vec()));
+        assert_eq!(encode_mouse(Release, 4, 20, NONE, Sgr), Some(b"\x1b[<0;5;21m".to_vec()));
+        assert_eq!(encode_mouse(Drag, 0, 0, NONE, Sgr), Some(b"\x1b[<32;1;1M".to_vec()));
+        assert_eq!(encode_mouse(Move, 0, 0, CTRL, Sgr), Some(b"\x1b[<51;1;1M".to_vec()));
+        assert_eq!(encode_mouse(Release, 0, 0, NONE, Legacy), Some(b"\x1b[M\x23!!".to_vec()));
+        assert_eq!(encode_mouse(WheelUp, 0, 4, NONE, Sgr), Some(b"\x1b[<64;1;5M".to_vec()));
+        assert_eq!(encode_mouse(WheelDown, 299, 0, ALT, Sgr), Some(b"\x1b[<73;300;1M".to_vec()));
+        assert_eq!(encode_mouse(WheelUp, 0, 1, NONE, Legacy), Some(b"\x1b[M\x60\x21\x22".to_vec()));
+        assert_eq!(encode_mouse(WheelUp, 223, 0, NONE, Legacy), None);
     }
 
     #[test]

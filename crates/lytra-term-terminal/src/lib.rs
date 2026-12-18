@@ -17,7 +17,8 @@ mod session;
 mod shell;
 
 pub use input::{
-    InputMode, Key, Modifiers, MouseReport, NamedKey, encode_key, encode_paste, encode_wheel,
+    InputMode, Key, Modifiers, MouseEvent, MouseReport, NamedKey, encode_key, encode_mouse,
+    encode_paste,
 };
 pub use session::{
     GridPoint, Link, Session, SessionError, SessionEvent, SessionObserver, SpawnOptions,

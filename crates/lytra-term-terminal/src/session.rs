@@ -202,6 +202,8 @@ impl Session {
             app_cursor: mode.contains(TermMode::APP_CURSOR),
             bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
             alternate_scroll: mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL),
+            mouse_drag: mode.intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION),
+            mouse_motion: mode.contains(TermMode::MOUSE_MOTION),
             mouse: mode.intersects(TermMode::MOUSE_MODE).then(|| {
                 if mode.contains(TermMode::SGR_MOUSE) {
                     MouseReport::Sgr

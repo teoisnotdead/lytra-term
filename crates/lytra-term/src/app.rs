@@ -10,16 +10,17 @@ use lytra_term_config::{Config, RendererBackend, Theme};
 use lytra_term_core::{CellSize, CellStyle, PixelSize, Rect, ScreenSnapshot, SessionId};
 use lytra_term_render::{BackendKind, FontKind, FontOptions, Painter, Renderer, TextStyle};
 use lytra_term_terminal::{
-    GridPoint, Key as TermKey, Link, NamedKey as TermNamedKey, Session, SessionEvent,
-    SessionObserver, ShellCommand, SpawnOptions, encode_key, encode_paste, encode_wheel,
+    GridPoint, Key as TermKey, Link, MouseEvent, NamedKey as TermNamedKey, Session, SessionEvent,
+    SessionObserver, ShellCommand, SpawnOptions, encode_key, encode_mouse, encode_paste,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::ModifiersState;
-use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
+use winit::window::{CursorIcon, ResizeDirection, UserAttentionType, Window, WindowId};
 
+use crate::attention;
 use crate::blink::Blink;
 use crate::blocks;
 use crate::buffer::Pos;
@@ -93,6 +94,10 @@ struct Pane {
     /// A program draws on the whole screen: all the grid's rows show, and
     /// the input box shrinks to a strip.
     full_screen: bool,
+    /// The program's title says it is working (Claude Code does).
+    working: bool,
+    /// It finished or rang while nobody was looking.
+    attention: bool,
     /// The last command sent from the input box.
     command: Option<String>,
     /// The shell has ended.
@@ -303,6 +308,10 @@ struct Mouse {
     /// pressed.
     link_hover: Option<(PaneId, Link)>,
     link_pressed: Option<(PaneId, Link)>,
+    /// Pane whose program got the press, until the button is released.
+    reporting: Option<PaneId>,
+    /// Last cell told to a program, to tell it only when it changes.
+    reported: Option<(PaneId, GridPoint)>,
     cursor: CursorIcon,
 }
 
@@ -578,6 +587,8 @@ impl App {
             layout,
             header: None,
             full_screen: false,
+            working: false,
+            attention: false,
             command: None,
             exited: false,
         })
@@ -1048,6 +1059,7 @@ impl App {
         // Take a snapshot of every pane of the active tab.
         if let Some(tab) = self.tabs.active_mut() {
             for (id, pane) in tab.panes.iter_mut() {
+                pane.attention &= !self.focused;
                 pane.session.snapshot(theme, &mut pane.snapshot);
                 if let Some((_, link)) = self.mouse.link_hover.as_ref().filter(|(on, _)| *on == id)
                 {
@@ -1110,7 +1122,11 @@ impl App {
             .tabs
             .iter()
             .enumerate()
-            .map(|(i, tab)| TabView { title: tab.title(), active: i == active })
+            .map(|(i, tab)| TabView {
+                title: tab.title(),
+                active: i == active,
+                attention: tab.panes.iter().any(|(_, pane)| pane.attention),
+            })
             .collect();
 
         let config_error = self.config_error.as_deref();
@@ -1216,7 +1232,8 @@ impl App {
 
         match event {
             SessionEvent::Wakeup if is_active => self.request_redraw(),
-            SessionEvent::Wakeup | SessionEvent::Bell => {}
+            SessionEvent::Wakeup => {}
+            SessionEvent::Bell => self.call_attention(index, pane_id),
             SessionEvent::Title(title) => self.set_pane_title(index, pane_id, Some(title)),
             SessionEvent::ResetTitle => self.set_pane_title(index, pane_id, None),
             SessionEvent::PtyWrite(text) => {
@@ -1235,16 +1252,40 @@ impl App {
         }
     }
 
-    fn set_pane_title(&mut self, index: usize, pane: PaneId, title: Option<String>) {
-        let Some(pane) = self.tabs.get_mut(index).and_then(|tab| tab.panes.get_mut(pane)) else {
+    /// A program finished or wants an answer: unless it is in view, marks
+    /// its tab, and the taskbar when the window is in the background.
+    fn call_attention(&mut self, index: usize, pane: PaneId) {
+        if self.focused && index == self.tabs.active_index() {
+            return;
+        }
+        if let Some(pane) = self.tabs.get_mut(index).and_then(|tab| tab.panes.get_mut(pane)) {
+            pane.attention = true;
+        }
+        if !self.focused
+            && let Some(ui) = &self.ui
+        {
+            ui.window.request_user_attention(Some(UserAttentionType::Informational));
+        }
+        self.request_redraw();
+    }
+
+    fn set_pane_title(&mut self, index: usize, pane_id: PaneId, title: Option<String>) {
+        let Some(pane) = self.tabs.get_mut(index).and_then(|tab| tab.panes.get_mut(pane_id)) else {
             return;
         };
+        let was_working = pane.working;
+        pane.working = title.as_deref().is_some_and(attention::says_working);
+        // Ended, or stopped to ask. With no title left, the program quit.
+        let stopped = was_working && !pane.working && title.is_some();
         // PowerShell and cmd set the title to their own executable path,
         // which says less than the shell name we already show.
         pane.title = title.filter(|t| {
             let t = t.trim();
             !t.is_empty() && !t.to_ascii_lowercase().ends_with(".exe")
         });
+        if stopped {
+            self.call_attention(index, pane_id);
+        }
         if index == self.tabs.active_index() {
             self.update_window_title();
         }
@@ -1707,7 +1748,10 @@ impl App {
     }
 
     fn paste(&mut self) {
-        let Some(text) = self.clipboard().and_then(|c| c.get_text().ok()) else { return };
+        let Some(text) = self.clipboard_text() else {
+            self.paste_image();
+            return;
+        };
         if self.at_prompt() {
             self.on_editor_key(EditorKey::Insert(text));
             return;
@@ -1715,6 +1759,59 @@ impl App {
         if let Some(session) = self.active_session() {
             session.write_user_input(encode_paste(&text, session.input_mode()));
         }
+    }
+
+    /// The text to paste; for files copied in the explorer, their paths.
+    fn clipboard_text(&mut self) -> Option<String> {
+        let clipboard = self.clipboard()?;
+        if let Ok(text) = clipboard.get_text() {
+            return Some(text);
+        }
+        let files = clipboard.get().file_list().ok().filter(|files| !files.is_empty())?;
+        let quoted = |path: &PathBuf| {
+            let path = path.display().to_string();
+            if path.contains(' ') { format!("\"{path}\"") } else { path }
+        };
+        Some(files.iter().map(quoted).collect::<Vec<_>>().join(" "))
+    }
+
+    /// An image cannot go through a terminal: Claude Code reads it from the
+    /// clipboard itself when it gets Alt+V. Other programs get nothing.
+    fn paste_image(&self) {
+        if self.at_prompt() || !clipboard_has_image() {
+            return;
+        }
+        let Some(pane) = self.focused_pane() else { return };
+        // Without the input box the command is not known.
+        let claude =
+            pane.command.as_ref().is_none_or(|c| c.to_ascii_lowercase().contains("claude"));
+        if claude && pane.session.input_mode().bracketed_paste {
+            pane.session.write_user_input(b"\x1bv".as_slice());
+        }
+    }
+
+    /// Tells the program of pane `id` what the mouse did, if it asked for
+    /// that. Returns whether it did.
+    fn report_mouse(&mut self, id: PaneId, event: MouseEvent, x: f32, y: f32) -> bool {
+        let Some(pane) = self.tabs.active().and_then(|tab| tab.panes.get(id)) else { return false };
+        let mode = pane.session.input_mode();
+        let Some(report) = mode.mouse else { return false };
+        let (col, row, _) = pane.layout.cell_at(x, y);
+        let at = GridPoint { col, row: row + pane.view.shift };
+        let moved = self.mouse.reported != Some((id, at));
+        let wanted = match event {
+            MouseEvent::Drag => mode.mouse_drag && moved,
+            MouseEvent::Move => mode.mouse_motion && moved,
+            _ => true,
+        };
+        if wanted {
+            let mods = keymap::modifiers(self.modifiers);
+            if let Some(bytes) = encode_mouse(event, at.col, at.row, mods, report) {
+                pane.session.write(bytes);
+            }
+            self.mouse.reported = Some((id, at));
+        }
+        true
     }
 
     fn on_mouse_button(&mut self, state: ElementState, button: MouseButton) {
@@ -1813,6 +1910,18 @@ impl App {
                             self.mouse.link_pressed = Some(link);
                             return;
                         }
+                        // The program may want the click; with Shift it
+                        // selects text here instead, like in every terminal.
+                        if !self.modifiers.shift_key()
+                            && pane.layout.area.contains(x, y)
+                            && pane.session.input_mode().mouse.is_some()
+                        {
+                            pane.session.clear_selection();
+                            self.report_mouse(id, MouseEvent::Press, x, y);
+                            self.mouse.reporting = Some(id);
+                            self.request_redraw();
+                            return;
+                        }
                         let (col, row, right) = pane.layout.cell_at(x, y);
                         let row = row + pane.view.shift;
                         pane.session.start_selection(GridPoint { col, row }, right);
@@ -1824,6 +1933,10 @@ impl App {
             (MouseButton::Left, ElementState::Released) => {
                 self.mouse.selecting = false;
                 self.mouse.dragging = None;
+                if let Some(id) = self.mouse.reporting.take() {
+                    self.report_mouse(id, MouseEvent::Release, x, y);
+                    return;
+                }
                 if let Some((pane, link)) = self.mouse.link_pressed.take() {
                     let under = self.link_under_pointer();
                     if under.is_some_and(|(id, l)| id == pane && l.uri == link.uri) {
@@ -1983,6 +2096,20 @@ impl App {
             self.request_redraw();
         }
 
+        if let Some(id) = self.mouse.reporting {
+            self.report_mouse(id, MouseEvent::Drag, x, y);
+        } else if !self.mouse.selecting
+            && resize.is_none()
+            && let Some(id) = self.geometry().and_then(|g| g.pane_at(x, y))
+            && self
+                .tabs
+                .active()
+                .and_then(|tab| tab.panes.get(id))
+                .is_some_and(|pane| pane.layout.area.contains(x, y))
+        {
+            self.report_mouse(id, MouseEvent::Move, x, y);
+        }
+
         if self.mouse.selecting
             && let Some(pane) = self.focused_pane()
         {
@@ -2055,7 +2182,8 @@ impl App {
             let (col, row, _) = pane.layout.cell_at(x, y);
             let row = row + pane.view.shift;
             let mods = keymap::modifiers(self.modifiers);
-            if let Some(bytes) = encode_wheel(whole > 0, col, row, mods, report) {
+            let event = if whole > 0 { MouseEvent::WheelUp } else { MouseEvent::WheelDown };
+            if let Some(bytes) = encode_mouse(event, col, row, mods, report) {
                 session.write(bytes.repeat(notches));
             }
         } else if mode.alternate_scroll {
@@ -2070,6 +2198,18 @@ impl App {
             self.request_redraw();
         }
     }
+}
+
+/// Whether an image was copied, e.g. a screenshot.
+#[cfg(windows)]
+fn clipboard_has_image() -> bool {
+    clipboard_win::is_format_avail(clipboard_win::formats::CF_DIB)
+}
+
+/// Elsewhere Ctrl+V reaches the program, which looks for the image itself.
+#[cfg(not(windows))]
+fn clipboard_has_image() -> bool {
+    false
 }
 
 /// What a frame shows of one pane.

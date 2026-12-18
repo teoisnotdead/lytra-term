@@ -69,6 +69,8 @@ struct TabRects {
 pub struct TabView<'a> {
     pub title: &'a str,
     pub active: bool,
+    /// Something ended there, or asks for an answer, and nobody looked yet.
+    pub attention: bool,
 }
 
 /// Visual state that changes without a relayout.
@@ -186,7 +188,7 @@ impl Chrome {
                 p.rounded_rect(body, 0.0, theme.surface, 0.5);
             }
 
-            let color = if tab.active { theme.foreground } else { theme.muted };
+            let color = if tab.active || tab.attention { theme.foreground } else { theme.muted };
             let behind = match (tab.active, hovered) {
                 (true, _) => theme.surface,
                 (false, true) => theme.background.mix(theme.surface, 0.5),
@@ -199,7 +201,8 @@ impl Chrome {
             lytra_mark(p, mark, mark_color, behind);
             let text_x = icon_x + icon_box + s(8.0);
             let show_close = tab.active || hovered;
-            let text_end = if show_close { rects.close.x } else { body.x + body.w - s(10.0) };
+            let text_end =
+                if show_close || tab.attention { rects.close.x } else { body.x + body.w - s(10.0) };
             let style = TextStyle { color, ..title_style };
             p.text_clipped(text_x, (body.h - text_h) / 2.0, tab.title, style, text_end - text_x);
 
@@ -210,6 +213,9 @@ impl Chrome {
                     p.rounded_rect(close.centered(size, size), s(4.0), theme.border, 1.0);
                 }
                 button_icon(p, close, ICON_CLOSE, s(8.0), color);
+            } else if tab.attention {
+                let dot = s(8.0);
+                p.rounded_rect(rects.close.centered(dot, dot), dot / 2.0, theme.accent, 1.0);
             }
 
             // Thin separator between two inactive tabs.
