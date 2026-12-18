@@ -324,6 +324,9 @@ struct Mouse {
     resize: Option<ResizeDirection>,
     /// Line between panes being dragged.
     dragging: Option<Divider>,
+    /// The line of the sidebar is being dragged: how far right of it the
+    /// pointer took it.
+    sidebar_dragging: Option<f32>,
     /// Pane whose X is under the pointer, and the one pressed.
     pane_close_hover: Option<PaneId>,
     pane_close_pressed: Option<PaneId>,
@@ -551,7 +554,8 @@ impl App {
         };
         let top = chrome.height();
         // The sidebar, when open, takes the left side: see `sidebar_area`.
-        let left = if self.sidebar.open { (sidebar::WIDTH * scale as f32).round() } else { 0.0 };
+        let left =
+            if self.sidebar.open { (self.sidebar.width() * scale as f32).round() } else { 0.0 };
         let left = left.min(size.width as f32 / 2.0);
         let content = Rect::new(
             left,
@@ -929,7 +933,8 @@ impl App {
     /// The tooltip of the button under the pointer.
     fn tip_under_pointer(&self) -> Option<Tip> {
         let mouse = &self.mouse;
-        if self.dialog.is_some() || mouse.dragging.is_some() || mouse.resize.is_some() {
+        let dragging = mouse.dragging.is_some() || mouse.sidebar_dragging.is_some();
+        if self.dialog.is_some() || dragging || mouse.resize.is_some() {
             return None;
         }
         let ui = self.ui.as_ref()?;
@@ -1658,6 +1663,16 @@ impl App {
             .then(|| Rect::new(0.0, content.y, content.x, content.h))
     }
 
+    /// Where the line right of the sidebar is, when the pointer at `(x, y)`
+    /// is close enough to grab it.
+    fn sidebar_line_at(&self, x: f32, y: f32) -> Option<f32> {
+        let area = self.sidebar_area()?;
+        let slop = DIVIDER_SLOP * self.ui.as_ref()?.window.scale_factor() as f32;
+        let line = area.x + area.w;
+        let grabs = (x - line).abs() <= slop && (area.y..area.y + area.h).contains(&y);
+        grabs.then_some(line)
+    }
+
     fn toggle_sidebar(&mut self) {
         self.sidebar.open = !self.sidebar.open;
         self.sidebar_click = None;
@@ -2224,6 +2239,10 @@ impl App {
                     Some(ChromeHit::Tab(index)) => self.select_tab(index),
                     Some(_) => {} // Buttons act on release.
                     None => {
+                        if let Some(line) = self.sidebar_line_at(x, y) {
+                            self.mouse.sidebar_dragging = Some(x - line);
+                            return;
+                        }
                         if let Some(area) = self.sidebar_area()
                             && area.contains(x, y)
                         {
@@ -2300,6 +2319,7 @@ impl App {
             (MouseButton::Left, ElementState::Released) => {
                 self.mouse.selecting = false;
                 self.mouse.dragging = None;
+                self.mouse.sidebar_dragging = None;
                 if let Some(id) = self.mouse.reporting.take() {
                     self.report_mouse(id, MouseEvent::Release, x, y);
                     return;
@@ -2384,6 +2404,16 @@ impl App {
             return;
         }
 
+        if let Some(grip) = self.mouse.sidebar_dragging {
+            if let Some(ui) = &self.ui {
+                let scale = ui.window.scale_factor() as f32;
+                let window = ui.window.inner_size().width as f32 / scale;
+                if self.sidebar.set_width((x - grip) / scale, window) {
+                    self.relayout();
+                }
+            }
+            return;
+        }
         if let Some(divider) = &self.mouse.dragging {
             if let Some(tab) = self.tabs.active_mut() {
                 tab.panes.drag(divider, x, y);
@@ -2414,8 +2444,10 @@ impl App {
                 Some((panel, self.tabs.active()?.panel(panel).hit(&layout, x, y)))
             });
         let on_link = self.update_link_hover();
+        let on_sidebar_line = hover.is_none() && self.sidebar_line_at(x, y).is_some();
         let cursor = match (resize, divider) {
             (Some(direction), _) => resize_cursor(direction),
+            (None, _) if on_sidebar_line => CursorIcon::EwResize,
             (None, Some(d)) if d.axis == Axis::Row => CursorIcon::EwResize,
             (None, Some(_)) => CursorIcon::NsResize,
             (None, None) if matches!(files_hit, Some((_, FileHit::Text(_)))) => CursorIcon::Text,

@@ -22,7 +22,7 @@ webview.
 - [ ] IME
 - [x] Explorador de archivos: los archivos y carpetas que ignora `.gitignore` se ven más apagados, como en VS Code
 - [x] Una pestaña o un panel nuevo se abre en la carpeta de la terminal en la que estás (p. ej. desde `lytra-web` se abre en `lytra-web`)
-- [ ] Barra lateral: arrastrar su línea para agrandarla o achicarla (hoy tiene un ancho fijo)
+- [x] Barra lateral: se arrastra su línea para agrandarla o achicarla (hasta la mitad de la ventana)
 - [x] Explorador de archivos en la barra lateral (botón arriba a la izquierda o `Ctrl+Shift+B`): sigue la carpeta del shell; doble clic en una carpeta hace `cd`, en un archivo escribe su ruta
 - [x] Editor de archivos: clic en un archivo del explorador y se abre a la derecha, una pestaña por archivo. Se edita como en cualquier editor (selección con Shift o arrastrando, `Ctrl+Z` / `Ctrl+Y`, `Ctrl+C` / `X` / `V`, `Ctrl+A`) y `Ctrl+S` guarda; un punto ● marca los cambios sin guardar. `Esc` o un clic en la terminal le devuelven el teclado
 - [x] Confirmación al cerrar: si un archivo tiene cambios sin guardar, se pregunta si guardarlos (Guardar / No guardar / Cancelar); si una pestaña, panel o la ventana tiene un comando en marcha, se pregunta antes de cerrarlo (solo con la integración del shell)

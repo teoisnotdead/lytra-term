@@ -22,7 +22,9 @@ use crate::keymap::{self, Action};
 use crate::tooltip::Tip;
 
 /// Sizes in logical pixels (multiplied by the display scale).
-pub const WIDTH: f32 = 240.0;
+const WIDTH: f32 = 240.0;
+/// Narrower than this, the names and the buttons on top do not fit.
+const MIN_WIDTH: f32 = 140.0;
 const ROW_HEIGHT: f32 = 24.0;
 const INDENT: f32 = 16.0;
 const LEFT_PAD: f32 = 8.0;
@@ -68,6 +70,8 @@ pub struct Sidebar {
     pub open: bool,
     pub view: View,
     pub search: FileSearch,
+    /// Set by dragging its line; `None`: [`WIDTH`].
+    width: Option<f32>,
     button_hover: Option<Button>,
     root: Option<PathBuf>,
     expanded: HashSet<PathBuf>,
@@ -91,6 +95,20 @@ fn button_rect(button: Button, area: Rect, scale: f32) -> Rect {
 }
 
 impl Sidebar {
+    /// In logical pixels.
+    pub fn width(&self) -> f32 {
+        self.width.unwrap_or(WIDTH)
+    }
+
+    /// Makes it `width` wide, within what is usable: at most half of the
+    /// window. Returns whether it changed. Both in logical pixels.
+    pub fn set_width(&mut self, width: f32, window: f32) -> bool {
+        let width = width.min(window / 2.0).max(MIN_WIDTH);
+        let changed = width != self.width();
+        self.width = Some(width);
+        changed
+    }
+
     /// The search box has the keyboard.
     pub fn typing(&self) -> bool {
         self.open && self.view == View::Search && self.search.focused
@@ -453,6 +471,19 @@ mod tests {
         assert_eq!(sidebar.row_at(area, 1.0, 10.0, 40.0 + 36.0 + 1.0), Some(3));
         sidebar.scroll(10, area, 1.0);
         assert_eq!(sidebar.row_at(area, 1.0, 10.0, 40.0 + 36.0 + 1.0), Some(0));
+    }
+
+    #[test]
+    fn its_width_stays_usable() {
+        let mut sidebar = Sidebar::default();
+        assert_eq!(sidebar.width(), WIDTH);
+        assert!(!sidebar.set_width(WIDTH, 1000.0), "the same");
+        assert!(sidebar.set_width(320.0, 1000.0));
+        assert_eq!(sidebar.width(), 320.0);
+        sidebar.set_width(900.0, 1000.0);
+        assert_eq!(sidebar.width(), 500.0, "half of the window");
+        sidebar.set_width(-20.0, 1000.0);
+        assert_eq!(sidebar.width(), MIN_WIDTH);
     }
 
     #[test]
