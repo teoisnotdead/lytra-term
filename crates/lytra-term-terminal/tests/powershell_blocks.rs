@@ -216,3 +216,55 @@ fn a_header_that_wraps_after_a_resize_is_one_block() {
         "the input line is right below the whole header: {rows:#?}"
     );
 }
+
+#[test]
+#[ignore = "starts a real PowerShell"]
+fn after_a_full_screen_program_the_prompt_comes_back() {
+    let shell = ShellCommand {
+        program: "powershell.exe".into(),
+        args: vec!["-NoLogo".into(), "-NoProfile".into()],
+    }
+    .with_integration();
+    let options =
+        SpawnOptions { shell: Some(shell), working_directory: None, scrollback_lines: 100 };
+    let grid = GridSize { cols: 80, rows: 24 };
+    let cell = CellSize { width: 8.0, height: 16.0 };
+    let session =
+        Session::spawn(SessionId(9), &options, grid, cell, Arc::new(Ignore)).expect("spawn");
+    let theme = Theme::default();
+    let mut snapshot = ScreenSnapshot::default();
+    let mut wait_for = |session: &Session, done: &dyn Fn(&Session, &ScreenSnapshot) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            session.snapshot(&theme, &mut snapshot);
+            let rows: Vec<String> = snapshot
+                .cells()
+                .chunks(80)
+                .map(|row| row.iter().map(|c| c.ch).collect::<String>().trim_end().to_owned())
+                .collect();
+            if done(session, &snapshot) {
+                return rows;
+            }
+            assert!(Instant::now() < deadline, "screen: {rows:#?}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    wait_for(&session, &|_, s| !s.blocks.is_empty());
+
+    // Like Claude Code, vim or less: the alternate screen.
+    let script = "$e=[char]27; [Console]::Write(\"$e[?1049h$e[HTOP\"); \
+                  Start-Sleep 3; [Console]::Write(\"$e[?1049l\")\r";
+    session.write(script.as_bytes().to_vec());
+    wait_for(&session, &|s, _| s.full_screen());
+    wait_for(&session, &|s, _| !s.full_screen());
+    // The shell is back at a prompt the input box recognizes: the last
+    // header, with the cursor at the start of the line under it.
+    let rows = wait_for(&session, &|_, s| {
+        s.blocks.len() == 2
+            && s.blocks.last().zip(s.cursor).is_some_and(|(block, cursor)| {
+                block.status == BlockStatus::Open
+                    && (cursor.col, i32::from(cursor.row)) == (0, block.top + 1)
+            })
+    });
+    assert!(!rows.iter().any(|row| row.starts_with("TOP")), "screen: {rows:#?}");
+}

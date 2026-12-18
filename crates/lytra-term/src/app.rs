@@ -7,11 +7,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use lytra_term_config::{Config, RendererBackend, Theme};
-use lytra_term_core::{CellSize, PixelSize, Rect, ScreenSnapshot, SessionId};
+use lytra_term_core::{CellSize, CellStyle, PixelSize, Rect, ScreenSnapshot, SessionId};
 use lytra_term_render::{BackendKind, FontKind, FontOptions, Painter, Renderer, TextStyle};
 use lytra_term_terminal::{
-    GridPoint, Key as TermKey, NamedKey as TermNamedKey, Session, SessionEvent, SessionObserver,
-    ShellCommand, SpawnOptions, encode_key, encode_paste,
+    GridPoint, Key as TermKey, Link, NamedKey as TermNamedKey, Session, SessionEvent,
+    SessionObserver, ShellCommand, SpawnOptions, encode_key, encode_paste, encode_wheel,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -90,6 +90,9 @@ struct Pane {
     layout: Layout,
     /// The bar with the title and X, when the tab has several panes.
     header: Option<Rect>,
+    /// A program draws on the whole screen: all the grid's rows show, and
+    /// the input box shrinks to a strip.
+    full_screen: bool,
     /// The last command sent from the input box.
     command: Option<String>,
     /// The shell has ended.
@@ -296,6 +299,10 @@ struct Mouse {
     files_selecting: bool,
     /// Last click in the file panel's text, to tell double clicks.
     files_click: Option<(Pos, Instant)>,
+    /// Link of a pane under the pointer while Ctrl is held, and the one
+    /// pressed.
+    link_hover: Option<(PaneId, Link)>,
+    link_pressed: Option<(PaneId, Link)>,
     cursor: CursorIcon,
 }
 
@@ -530,6 +537,7 @@ impl App {
                 pane.header = (header_h > 0.0).then_some(Rect { h: header_h, ..rect });
                 let body = Rect { y: rect.y + header_h, h: (rect.h - header_h).max(0.0), ..rect };
                 let layout = Layout::compute(body, cell, frame);
+                let layout = if pane.full_screen { layout.full_screen() } else { layout };
                 if layout.grid != pane.layout.grid || layout.cell != pane.layout.cell {
                     pane.session.resize(layout.grid, cell);
                 }
@@ -569,6 +577,7 @@ impl App {
             ready: false,
             layout,
             header: None,
+            full_screen: false,
             command: None,
             exited: false,
         })
@@ -868,6 +877,60 @@ impl App {
         })
     }
 
+    /// The web address in the text of a pane under the pointer.
+    fn link_under_pointer(&self) -> Option<(PaneId, Link)> {
+        if self.dialog.is_some() || self.mouse.resize.is_some() {
+            return None;
+        }
+        let (x, y) = (self.mouse.position.x as f32, self.mouse.position.y as f32);
+        let id = self.geometry()?.pane_at(x, y)?;
+        let pane = self.tabs.active()?.panes.get(id)?;
+        // An open list may cover the text; the bar and input box are not text.
+        if pane.menu.is_some() || !pane.layout.area.contains(x, y) {
+            return None;
+        }
+        let (col, row, _) = pane.layout.cell_at(x, y);
+        let link = pane.session.link_at(GridPoint { col, row: row + pane.view.shift })?;
+        crate::settings::is_web_address(&link.uri).then_some((id, link))
+    }
+
+    /// Underlines the link under the pointer while Ctrl is held: a click
+    /// would open it. Returns whether there is one.
+    fn update_link_hover(&mut self) -> bool {
+        let active = self.modifiers.control_key() && !self.mouse.selecting;
+        let link = active.then(|| self.link_under_pointer()).flatten();
+        if link != self.mouse.link_hover {
+            let cursor = if link.is_some() { CursorIcon::Pointer } else { CursorIcon::Default };
+            if let Some(ui) = &self.ui
+                && link.is_some() != self.mouse.link_hover.is_some()
+            {
+                ui.window.set_cursor(cursor);
+                self.mouse.cursor = cursor;
+            }
+            self.mouse.link_hover = link;
+            self.request_redraw();
+        }
+        self.mouse.link_hover.is_some()
+    }
+
+    /// Shows all the rows to programs that draw on the whole screen, and
+    /// brings the input box back when they end.
+    fn sync_full_screen(&mut self) {
+        let Some(tab) = self.tabs.active_mut() else { return };
+        let mut changed = false;
+        for (_, pane) in tab.panes.iter_mut() {
+            let full_screen = pane.session.full_screen();
+            if full_screen != pane.full_screen {
+                pane.full_screen = full_screen;
+                pane.menu = None;
+                changed = true;
+            }
+        }
+        if changed {
+            self.relayout();
+        }
+    }
+
     /// The focused shell waits for a command: keys go to the input box.
     fn at_prompt(&self) -> bool {
         // An open list means the box has the keys, whatever the screen shows.
@@ -966,6 +1029,9 @@ impl App {
     }
 
     fn render(&mut self) {
+        self.sync_full_screen();
+        // The text may have moved under a still pointer.
+        self.update_link_hover();
         let Some(ui) = &mut self.ui else { return };
         let started = Instant::now();
         self.pacer.last_frame = started;
@@ -981,8 +1047,16 @@ impl App {
         let scale = ui.window.scale_factor() as f32;
         // Take a snapshot of every pane of the active tab.
         if let Some(tab) = self.tabs.active_mut() {
-            for (_, pane) in tab.panes.iter_mut() {
+            for (id, pane) in tab.panes.iter_mut() {
                 pane.session.snapshot(theme, &mut pane.snapshot);
+                if let Some((_, link)) = self.mouse.link_hover.as_ref().filter(|(on, _)| *on == id)
+                {
+                    for at in &link.cells {
+                        if let Some(cell) = pane.snapshot.get_mut(at.col, at.row) {
+                            cell.style |= CellStyle::UNDERLINE;
+                        }
+                    }
+                }
                 // Checked before the prompt is moved into the input box.
                 pane.ready |= !pane.snapshot.is_blank();
                 blocks::annotate(&mut pane.snapshot, theme);
@@ -1732,6 +1806,13 @@ impl App {
                         if pane.header.is_some_and(|h| h.contains(x, y)) {
                             return;
                         }
+                        // Ctrl+click opens a link, on release.
+                        if self.modifiers.control_key()
+                            && let Some(link) = self.link_under_pointer()
+                        {
+                            self.mouse.link_pressed = Some(link);
+                            return;
+                        }
                         let (col, row, right) = pane.layout.cell_at(x, y);
                         let row = row + pane.view.shift;
                         pane.session.start_selection(GridPoint { col, row }, right);
@@ -1743,6 +1824,13 @@ impl App {
             (MouseButton::Left, ElementState::Released) => {
                 self.mouse.selecting = false;
                 self.mouse.dragging = None;
+                if let Some((pane, link)) = self.mouse.link_pressed.take() {
+                    let under = self.link_under_pointer();
+                    if under.is_some_and(|(id, l)| id == pane && l.uri == link.uri) {
+                        crate::settings::open_url(&link.uri);
+                    }
+                    return;
+                }
                 if self.mouse.files_pressed.is_some() {
                     self.on_files_release(x, y);
                     return;
@@ -1845,12 +1933,14 @@ impl App {
             self.panel_at(x, y).filter(|_| resize.is_none()).and_then(|(panel, layout)| {
                 Some((panel, self.tabs.active()?.panel(panel).hit(&layout, x, y)))
             });
+        let on_link = self.update_link_hover();
         let cursor = match (resize, divider) {
             (Some(direction), _) => resize_cursor(direction),
             (None, Some(d)) if d.axis == Axis::Row => CursorIcon::EwResize,
             (None, Some(_)) => CursorIcon::NsResize,
             (None, None) if matches!(files_hit, Some((_, FileHit::Text(_)))) => CursorIcon::Text,
             (None, None) if matches!(files_hit, Some((_, FileHit::Link(_)))) => CursorIcon::Pointer,
+            (None, None) if on_link => CursorIcon::Pointer,
             (None, None) => CursorIcon::Default,
         };
         if let Some(ui) = &self.ui
@@ -1954,7 +2044,21 @@ impl App {
         let pane = under.and_then(|id| tab.panes.get(id)).unwrap_or_else(|| tab.panes.focused());
         let session = &pane.session;
         let mode = session.input_mode();
-        if mode.alternate_scroll {
+        if let Some(report) = mode.mouse {
+            // The program takes the mouse: one report per notch, and it
+            // decides how far that scrolls.
+            let per_notch = match delta {
+                MouseScrollDelta::LineDelta(..) => self.config.scrollback.wheel_lines.max(1),
+                MouseScrollDelta::PixelDelta(_) => 1,
+            };
+            let notches = (whole.unsigned_abs() as usize / usize::from(per_notch)).max(1);
+            let (col, row, _) = pane.layout.cell_at(x, y);
+            let row = row + pane.view.shift;
+            let mods = keymap::modifiers(self.modifiers);
+            if let Some(bytes) = encode_wheel(whole > 0, col, row, mods, report) {
+                session.write(bytes.repeat(notches));
+            }
+        } else if mode.alternate_scroll {
             // Full-screen apps (vim, less) get arrow keys instead.
             let key = if whole > 0 { TermNamedKey::Up } else { TermNamedKey::Down };
             let no_mods = keymap::modifiers(ModifiersState::empty());
@@ -2003,6 +2107,7 @@ fn paint_pane(p: &mut Painter<'_>, theme: &Theme, frame: &PaneFrame<'_>, scale: 
                 scale,
                 cell_height: layout.cell.height,
                 view: &pane.view,
+                strip: pane.full_screen,
                 editor: &pane.editor,
                 spans: &frame.spans,
                 suggestion: frame.suggestion.as_deref(),
@@ -2051,7 +2156,10 @@ impl ApplicationHandler<AppEvent> for App {
                 self.render();
             }
             WindowEvent::ScaleFactorChanged { .. } => self.reload_font(),
-            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers.state();
+                self.update_link_hover();
+            }
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
                 self.blink.reset(Instant::now());
@@ -2107,6 +2215,9 @@ impl ApplicationHandler<AppEvent> for App {
             }
             WindowEvent::CursorMoved { position, .. } => self.on_cursor_moved(position),
             WindowEvent::CursorLeft { .. } => {
+                // Nowhere: Ctrl must not light up a link the pointer left.
+                self.mouse.position = PhysicalPosition::new(-1.0, -1.0);
+                self.update_link_hover();
                 if self.mouse.hover.take().is_some() {
                     self.request_redraw();
                 }

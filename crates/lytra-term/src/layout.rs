@@ -46,6 +46,23 @@ impl Layout {
         Self { content_origin, grid, visible_rows: fit.rows, cell, pane, area, input }
     }
 
+    /// The same pane while a program draws on the whole screen: the rows
+    /// hidden under the input box show, and the box keeps what is left.
+    ///
+    /// The grid keeps its size on purpose. Resizing the shell each time such
+    /// a program starts or ends loses lines: ConPTY and our terminal do not
+    /// move the text of the normal screen the same way.
+    pub fn full_screen(mut self) -> Self {
+        let Some(input) = &mut self.input else { return self };
+        let hidden = f32::from(self.grid.rows - self.visible_rows) * self.cell.height;
+        let hidden = hidden.min(input.h);
+        input.y += hidden;
+        input.h -= hidden;
+        self.area.h += hidden;
+        self.visible_rows = self.grid.rows;
+        self
+    }
+
     /// Visible cell under a pixel position, clamped to the visible rows, plus
     /// whether the pointer is on the right half of the cell.
     pub fn cell_at(&self, x: f32, y: f32) -> (u16, u16, bool) {
@@ -92,6 +109,20 @@ mod tests {
         assert_eq!(l.cell_at(8.0 + 16.0, 48.0 + 5.0), (1, 0, true));
         assert_eq!(l.cell_at(-50.0, -50.0), (0, 0, false));
         assert_eq!(l.cell_at(5000.0, 5000.0), (97, 26, false));
+    }
+
+    #[test]
+    fn full_screen_programs_show_every_row_without_a_resize() {
+        let frame = Frame { input_height: 100.0, overscan: 2, ..PLAIN };
+        let normal = Layout::compute(PANE, CELL, frame);
+        let full = normal.full_screen();
+        assert_eq!(full.grid, normal.grid);
+        assert_eq!(full.visible_rows, full.grid.rows);
+        assert_eq!(full.input, Some(Rect::new(0.0, 540.0, 1000.0, 60.0)));
+        assert_eq!(full.area.y + full.area.h, 540.0);
+        // Without an input box nothing changes.
+        let plain = Layout::compute(PANE, CELL, PLAIN);
+        assert_eq!(plain.full_screen(), plain);
     }
 
     #[test]

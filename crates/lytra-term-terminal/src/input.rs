@@ -59,6 +59,17 @@ pub struct InputMode {
     /// A full-screen program (vim, less) is showing: the mouse wheel should
     /// send arrow keys instead of scrolling the history.
     pub alternate_scroll: bool,
+    /// The program asked for the mouse: the wheel goes to it as such.
+    pub mouse: Option<MouseReport>,
+}
+
+/// How a program wants to hear about the mouse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseReport {
+    /// `ESC [ M` and one byte per value: only the first 223 cells.
+    Legacy,
+    /// `ESC [ <` and decimal numbers (mode 1006).
+    Sgr,
 }
 
 /// Bytes to send to the PTY for a key press, or `None` if the key produces
@@ -83,6 +94,29 @@ pub fn encode_paste(text: &str, mode: InputMode) -> Vec<u8> {
         out
     } else {
         text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
+    }
+}
+
+/// Bytes that report one notch of the wheel over a cell (from 0), or `None`
+/// when the cell is out of reach of the encoding.
+pub fn encode_wheel(
+    up: bool,
+    col: u16,
+    row: u16,
+    mods: Modifiers,
+    report: MouseReport,
+) -> Option<Vec<u8>> {
+    let mods = 4 * u8::from(mods.shift) + 8 * u8::from(mods.alt) + 16 * u8::from(mods.ctrl);
+    let button = if up { 64 } else { 65 } + mods;
+    match report {
+        MouseReport::Sgr => {
+            let (col, row) = (u32::from(col) + 1, u32::from(row) + 1);
+            Some(format!("\x1b[<{button};{col};{row}M").into_bytes())
+        }
+        MouseReport::Legacy => {
+            let cell = |n: u16| u8::try_from(n).ok()?.checked_add(33);
+            Some(vec![0x1b, b'[', b'M', 32 + button, cell(col)?, cell(row)?])
+        }
     }
 }
 
@@ -189,8 +223,12 @@ mod tests {
     const NONE: Modifiers = Modifiers { shift: false, ctrl: false, alt: false };
     const CTRL: Modifiers = Modifiers { shift: false, ctrl: true, alt: false };
     const ALT: Modifiers = Modifiers { shift: false, ctrl: false, alt: true };
-    const NORMAL: InputMode =
-        InputMode { app_cursor: false, bracketed_paste: false, alternate_scroll: false };
+    const NORMAL: InputMode = InputMode {
+        app_cursor: false,
+        bracketed_paste: false,
+        alternate_scroll: false,
+        mouse: None,
+    };
 
     fn key(k: Key<'_>, m: Modifiers) -> Vec<u8> {
         encode_key(k, m, NORMAL).expect("key produces bytes")
@@ -234,6 +272,15 @@ mod tests {
         assert_eq!(key(Key::Named(NamedKey::Delete), NONE), b"\x1b[3~");
         assert_eq!(key(Key::Named(NamedKey::Backspace), NONE), vec![0x7f]);
         assert_eq!(encode_key(Key::Named(NamedKey::F(13)), NONE, NORMAL), None);
+    }
+
+    #[test]
+    fn wheel_reports() {
+        use MouseReport::{Legacy, Sgr};
+        assert_eq!(encode_wheel(true, 0, 4, NONE, Sgr), Some(b"\x1b[<64;1;5M".to_vec()));
+        assert_eq!(encode_wheel(false, 299, 0, ALT, Sgr), Some(b"\x1b[<73;300;1M".to_vec()));
+        assert_eq!(encode_wheel(true, 0, 1, NONE, Legacy), Some(b"\x1b[M\x60\x21\x22".to_vec()));
+        assert_eq!(encode_wheel(true, 223, 0, NONE, Legacy), None);
     }
 
     #[test]

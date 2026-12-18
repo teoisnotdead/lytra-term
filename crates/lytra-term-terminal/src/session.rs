@@ -21,7 +21,7 @@ use lytra_term_core::{
 };
 
 use crate::color::ColorResolver;
-use crate::input::InputMode;
+use crate::input::{InputMode, MouseReport};
 use crate::integration::{assemble_blocks, parse_block_uri};
 use crate::shell::ShellCommand;
 
@@ -71,6 +71,15 @@ pub enum SessionError {
 pub struct GridPoint {
     pub col: u16,
     pub row: u16,
+}
+
+/// A link in the terminal's text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    /// Where it goes. It comes from a program, so it can be anything.
+    pub uri: String,
+    /// The visible cells its text takes.
+    pub cells: Vec<GridPoint>,
 }
 
 /// One shell process with its terminal state.
@@ -193,7 +202,19 @@ impl Session {
             app_cursor: mode.contains(TermMode::APP_CURSOR),
             bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
             alternate_scroll: mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL),
+            mouse: mode.intersects(TermMode::MOUSE_MODE).then(|| {
+                if mode.contains(TermMode::SGR_MOUSE) {
+                    MouseReport::Sgr
+                } else {
+                    MouseReport::Legacy
+                }
+            }),
         }
+    }
+
+    /// A program draws on the whole screen (vim, less, Claude Code).
+    pub fn full_screen(&self) -> bool {
+        self.term.lock().mode().contains(TermMode::ALT_SCREEN)
     }
 
     /// Starts a text selection at a viewport position.
@@ -210,6 +231,20 @@ impl Session {
         if let Some(selection) = term.selection.as_mut() {
             selection.update(point, side(side_right));
         }
+    }
+
+    /// The link at a viewport position, if its text has one there.
+    pub fn link_at(&self, at: GridPoint) -> Option<Link> {
+        let term = self.term.lock();
+        let offset = i32::try_from(term.grid().display_offset()).unwrap_or(i32::MAX);
+        let (uri, points) = crate::link::link_at(&term, viewport_to_grid(&term, at))?;
+        let cells = points
+            .into_iter()
+            .filter_map(|point| viewport_position(point, offset))
+            .filter(|&(_, row)| row < self.grid.rows)
+            .map(|(col, row)| GridPoint { col, row })
+            .collect();
+        Some(Link { uri, cells })
     }
 
     pub fn clear_selection(&self) {

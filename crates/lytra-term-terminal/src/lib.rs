@@ -12,9 +12,14 @@
 mod color;
 mod input;
 mod integration;
+mod link;
 mod session;
 mod shell;
 
-pub use input::{InputMode, Key, Modifiers, NamedKey, encode_key, encode_paste};
-pub use session::{GridPoint, Session, SessionError, SessionEvent, SessionObserver, SpawnOptions};
+pub use input::{
+    InputMode, Key, Modifiers, MouseReport, NamedKey, encode_key, encode_paste, encode_wheel,
+};
+pub use session::{
+    GridPoint, Link, Session, SessionError, SessionEvent, SessionObserver, SpawnOptions,
+};
 pub use shell::{ShellCommand, default_shell};

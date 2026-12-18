@@ -33,6 +33,56 @@ pub struct Painter<'a> {
     pub(crate) cmds: &'a mut Vec<DrawCmd>,
 }
 
+/// A part of a cell: left, top, right and bottom, from 0 to 1.
+type CellPart = [f32; 4];
+
+/// The shape of a block element (U+2580 to U+259F) and its opacity. They are
+/// drawn as rectangles that fill the cell: the font's glyphs are shorter than
+/// a row and leave gaps in pictures made of them.
+fn block_element(ch: char) -> Option<([Option<CellPart>; 4], f32)> {
+    let one = |part: CellPart| ([Some(part), None, None, None], 1.0);
+    let code = u32::from(ch);
+    let eighths = |n: u32| n as f32 / 8.0;
+    Some(match code {
+        0x2580 => one([0.0, 0.0, 1.0, 0.5]),
+        0x2581..=0x2588 => one([0.0, 1.0 - eighths(code - 0x2580), 1.0, 1.0]),
+        0x2589..=0x258f => one([0.0, 0.0, eighths(0x2590 - code), 1.0]),
+        0x2590 => one([0.5, 0.0, 1.0, 1.0]),
+        0x2591..=0x2593 => (one([0.0, 0.0, 1.0, 1.0]).0, (code - 0x2590) as f32 * 0.25),
+        0x2594 => one([0.0, 0.0, 1.0, 0.125]),
+        0x2595 => one([0.875, 0.0, 1.0, 1.0]),
+        0x2596..=0x259f => {
+            // Which quarters are filled: top left, top right, bottom left,
+            // bottom right.
+            const QUARTERS: [[bool; 4]; 10] = {
+                const X: bool = true;
+                const O: bool = false;
+                [
+                    [O, O, X, O], // ▖
+                    [O, O, O, X], // ▗
+                    [X, O, O, O], // ▘
+                    [X, O, X, X], // ▙
+                    [X, O, O, X], // ▚
+                    [X, X, X, O], // ▛
+                    [X, X, O, X], // ▜
+                    [O, X, O, O], // ▝
+                    [O, X, X, O], // ▞
+                    [O, X, X, X], // ▟
+                ]
+            };
+            let [tl, tr, bl, br] = QUARTERS[(code - 0x2596) as usize];
+            let parts = [
+                tl.then_some([0.0, 0.0, 0.5, 0.5]),
+                tr.then_some([0.5, 0.0, 1.0, 0.5]),
+                bl.then_some([0.0, 0.5, 0.5, 1.0]),
+                br.then_some([0.5, 0.5, 1.0, 1.0]),
+            ];
+            (parts, 1.0)
+        }
+        _ => return None,
+    })
+}
+
 impl Painter<'_> {
     /// Size of one terminal cell.
     pub fn cell_size(&self) -> CellSize {
@@ -163,6 +213,16 @@ impl Painter<'_> {
             if cell.ch == ' ' || cell.ch == '\0' {
                 continue;
             }
+            if let Some((parts, alpha)) = block_element(cell.ch) {
+                for [x0, y0, x1, y1] in parts.into_iter().flatten() {
+                    // Edges on whole pixels, so neighbors touch with no seam.
+                    let (left, right) = ((x + x0 * m.width).round(), (x + x1 * m.width).round());
+                    let (top, bottom) = ((y + y0 * m.height).round(), (y + y1 * m.height).round());
+                    let rect = Rect::new(left, top, right - left, bottom - top);
+                    self.rounded_rect(rect, 0.0, fg, alpha);
+                }
+                continue;
+            }
             let font = if cell.style.contains(CellStyle::BOLD) {
                 FontKind::MonoBold
             } else {
@@ -186,5 +246,37 @@ impl Painter<'_> {
                 self.rect(x + m.width - s, y, s, m.height, color);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Share of the cell that `ch` fills.
+    fn filled(ch: char) -> Option<f32> {
+        let (parts, alpha) = block_element(ch)?;
+        Some(parts.iter().flatten().map(|[l, t, r, b]| (r - l) * (b - t)).sum::<f32>() * alpha)
+    }
+
+    #[test]
+    fn block_elements_fill_their_share_of_the_cell() {
+        for (ch, share) in [
+            ('▀', 0.5),
+            ('▁', 0.125),
+            ('▄', 0.5),
+            ('█', 1.0),
+            ('▉', 0.875),
+            ('▏', 0.125),
+            ('▐', 0.5),
+            ('░', 0.25),
+            ('▓', 0.75),
+            ('▛', 0.75),
+            ('▝', 0.25),
+        ] {
+            assert_eq!(filled(ch), Some(share), "{ch}");
+        }
+        assert_eq!(filled('─'), None);
+        assert_eq!(filled('■'), None);
     }
 }

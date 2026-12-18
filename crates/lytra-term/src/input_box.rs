@@ -172,6 +172,9 @@ pub struct BoxView<'a> {
     pub scale: f32,
     pub cell_height: f32,
     pub view: &'a View,
+    /// A program has the whole screen: only the folder and branch show, in
+    /// the little height left.
+    pub strip: bool,
     pub editor: &'a Editor,
     /// Colors of the command line, from [`crate::highlight::spans`].
     pub spans: &'a [(std::ops::Range<usize>, Kind)],
@@ -196,7 +199,10 @@ pub fn paint(p: &mut Painter<'_>, theme: &Theme, b: &BoxView<'_>) {
 
     // Chips: folder and git branch.
     let chip_h = s(24.0);
-    let chip_y = r.y + s(12.0);
+    let chip_y = r.y + if b.strip { ((r.h - chip_h) / 2.0).round() } else { s(12.0) };
+    if b.strip && r.h < chip_h {
+        return;
+    }
     if let Some(message) = b.loading {
         let style = TextStyle {
             font: FontKind::MonoBold,
@@ -220,6 +226,10 @@ pub fn paint(p: &mut Painter<'_>, theme: &Theme, b: &BoxView<'_>) {
             x += s(8.0);
             chip(p, theme, x, chip_y, chip_h, b.scale, None, branch, theme.normal[2]);
         }
+    }
+
+    if b.strip {
+        return;
     }
 
     // The command line.
