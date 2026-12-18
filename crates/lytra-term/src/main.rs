@@ -20,6 +20,7 @@ mod layout;
 mod markdown;
 mod menu;
 mod panes;
+mod search;
 mod settings;
 mod sidebar;
 mod tabs;

@@ -10,12 +10,14 @@
 //! through the [`SessionObserver`] port, which the UI layer implements.
 
 mod color;
+mod find;
 mod input;
 mod integration;
 mod link;
 mod session;
 mod shell;
 
+pub use find::{TextMatch, TextPoint};
 pub use input::{
     InputMode, Key, Modifiers, MouseEvent, MouseReport, NamedKey, encode_key, encode_mouse,
     encode_paste,

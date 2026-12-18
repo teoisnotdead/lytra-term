@@ -36,6 +36,7 @@ use crate::keymap::{self, Action, EditorKey};
 use crate::layout::{Frame, Layout};
 use crate::menu::{Menu, MenuKind};
 use crate::panes::{Axis, Divider, Geometry, PaneId, Panes};
+use crate::search::{self, Search};
 use crate::sidebar::{self, Sidebar};
 use crate::tabs::Tabs;
 
@@ -83,6 +84,8 @@ struct Pane {
     editor: Editor,
     /// History or completions listed above the input box.
     menu: Option<Menu>,
+    /// The search bar, when open.
+    search: Option<Search>,
     /// How the last frame showed this pane (prompt, scrolled rows).
     view: View,
     /// The shell has printed something; until then a loading message shows.
@@ -156,6 +159,26 @@ impl Pane {
             Some(_) => complete_word(&self.editor).and_then(Menu::completion),
             None => None,
         };
+    }
+
+    /// Searches again after the query changed, and shows the match.
+    fn search_again(&mut self) {
+        if let Some(search) = &mut self.search {
+            search.set_matches(self.session.find(search.query.text()));
+            self.show_match();
+        }
+    }
+
+    /// Scrolls to the current match unless it is in view.
+    fn show_match(&self) {
+        let Some(found) = self.search.as_ref().and_then(Search::current) else { return };
+        let visible = self.layout.visible_rows;
+        // The first rows may be above the visible area (see `View::shift`).
+        let top = self.session.view_top();
+        let shown = top + usize::from(input_box::OVERSCAN)..top + usize::from(visible);
+        if !shown.contains(&found.start.row) {
+            self.session.scroll_to(found.start.row, visible / 2);
+        }
     }
 
     fn loading_message(&self) -> Option<String> {
@@ -312,6 +335,8 @@ struct Mouse {
     reporting: Option<PaneId>,
     /// Last cell told to a program, to tell it only when it changes.
     reported: Option<(PaneId, GridPoint)>,
+    /// What of a search bar is under the pointer.
+    search_hover: Option<(PaneId, search::Hit)>,
     cursor: CursorIcon,
 }
 
@@ -549,6 +574,9 @@ impl App {
                 let layout = if pane.full_screen { layout.full_screen() } else { layout };
                 if layout.grid != pane.layout.grid || layout.cell != pane.layout.cell {
                     pane.session.resize(layout.grid, cell);
+                    if let Some(search) = &mut pane.search {
+                        search.stale = true;
+                    }
                 }
                 pane.layout = layout;
             }
@@ -582,6 +610,7 @@ impl App {
             snapshot: ScreenSnapshot::default(),
             editor: Editor::default(),
             menu: None,
+            search: None,
             view: View::default(),
             ready: false,
             layout,
@@ -897,7 +926,8 @@ impl App {
         let id = self.geometry()?.pane_at(x, y)?;
         let pane = self.tabs.active()?.panes.get(id)?;
         // An open list may cover the text; the bar and input box are not text.
-        if pane.menu.is_some() || !pane.layout.area.contains(x, y) {
+        if pane.menu.is_some() || !pane.layout.area.contains(x, y) || self.search_at(x, y).is_some()
+        {
             return None;
         }
         let (col, row, _) = pane.layout.cell_at(x, y);
@@ -934,6 +964,7 @@ impl App {
             if full_screen != pane.full_screen {
                 pane.full_screen = full_screen;
                 pane.menu = None;
+                pane.search = None;
                 changed = true;
             }
         }
@@ -950,6 +981,83 @@ impl App {
         })
     }
 
+    /// The search bar has the keyboard.
+    fn search_focused(&self) -> bool {
+        self.files_focused.is_none()
+            && self.focused_pane().and_then(|p| p.search.as_ref()).is_some_and(|s| s.focused)
+    }
+
+    /// What of a pane's search bar is at `(x, y)`.
+    fn search_at(&self, x: f32, y: f32) -> Option<(PaneId, search::Hit)> {
+        let scale = self.ui.as_ref()?.window.scale_factor() as f32;
+        self.tabs.active()?.panes.iter().find_map(|(id, pane)| {
+            pane.search.as_ref()?;
+            Some((id, search::Bar::layout(pane.layout.area, scale).hit(x, y)?))
+        })
+    }
+
+    /// Opens the search bar of the focused pane, or goes back to it.
+    fn open_search(&mut self) {
+        let Some(tab) = self.tabs.active_mut() else { return };
+        let pane = tab.panes.focused_mut();
+        match &mut pane.search {
+            Some(search) => search.focused = true,
+            None => {
+                let bottom = pane.session.view_top() + usize::from(pane.layout.grid.rows);
+                pane.search = Some(Search::new(bottom));
+            }
+        }
+        pane.menu = None;
+        self.blink.reset(Instant::now());
+        self.request_redraw();
+    }
+
+    fn on_search_hit(&mut self, hit: search::Hit) {
+        let Some(tab) = self.tabs.active_mut() else { return };
+        let pane = tab.panes.focused_mut();
+        let Some(search) = &mut pane.search else { return };
+        search.focused = true;
+        match hit {
+            search::Hit::Text => {}
+            search::Hit::Older | search::Hit::Newer => {
+                search.step(hit == search::Hit::Older);
+                pane.show_match();
+            }
+            search::Hit::Close => pane.search = None,
+        }
+        self.blink.reset(Instant::now());
+        self.request_redraw();
+    }
+
+    /// A key while the search bar has the keyboard: Enter goes up, to older
+    /// matches, and Shift+Enter down.
+    fn on_search_key(&mut self, key: EditorKey) {
+        match key {
+            EditorKey::Submit if self.modifiers.shift_key() => {
+                self.on_search_hit(search::Hit::Newer);
+            }
+            EditorKey::Submit | EditorKey::Up => self.on_search_hit(search::Hit::Older),
+            EditorKey::Down => self.on_search_hit(search::Hit::Newer),
+            EditorKey::Edit(Edit::Clear) => self.on_search_hit(search::Hit::Close),
+            EditorKey::Tab | EditorKey::BackTab => {}
+            EditorKey::Insert(text) => self.edit_search(|query| query.insert(&text)),
+            EditorKey::Edit(edit) => self.edit_search(|query| query.apply(edit)),
+        }
+    }
+
+    fn edit_search(&mut self, edit: impl FnOnce(&mut Editor)) {
+        let Some(tab) = self.tabs.active_mut() else { return };
+        let pane = tab.panes.focused_mut();
+        let Some(search) = &mut pane.search else { return };
+        let before = search.query.text().to_owned();
+        edit(&mut search.query);
+        if search.query.text() != before {
+            pane.search_again();
+        }
+        self.blink.reset(Instant::now());
+        self.request_redraw();
+    }
+
     fn on_editor_key(&mut self, key: EditorKey) {
         self.blink.reset(Instant::now());
         let Self { tabs, history, programs, .. } = self;
@@ -960,6 +1068,8 @@ impl App {
         let mut complete_word = |editor: &Editor| {
             complete::complete(editor.text(), editor.cursor(), cwd.as_deref(), programs.names())
         };
+        // Typing goes back to the latest output, like in every terminal.
+        pane.session.scroll_to_bottom();
         match key {
             EditorKey::Insert(text) => {
                 pane.editor.insert(&text);
@@ -1043,6 +1153,7 @@ impl App {
         self.sync_full_screen();
         // The text may have moved under a still pointer.
         self.update_link_hover();
+        let searching = self.search_focused();
         let Some(ui) = &mut self.ui else { return };
         let started = Instant::now();
         self.pacer.last_frame = started;
@@ -1076,6 +1187,17 @@ impl App {
                     let last = pane.view.last_prompt.take();
                     pane.view =
                         input_box::prepare(&mut pane.snapshot, pane.layout.visible_rows, last);
+                    // Up in the history the prompt is out of sight, but the
+                    // shell still waits at it.
+                    if pane.view.prompt.is_none() && pane.session.prompt_below() {
+                        pane.view.prompt = pane.view.last_prompt.clone();
+                    }
+                }
+                if let Some(search) = &mut pane.search {
+                    if search.stale {
+                        search.refresh(pane.session.find(search.query.text()));
+                    }
+                    search.highlight(&mut pane.snapshot, pane.session.view_top(), theme);
                 }
             }
         }
@@ -1083,6 +1205,7 @@ impl App {
         let cursor_visible = !self.focused || self.blink.visible(Instant::now());
         self.cursor_shown = cursor_visible;
 
+        let search_hover = self.mouse.search_hover;
         let programs = &mut self.programs;
         let history = &self.history;
         let mut panes = Vec::new();
@@ -1105,7 +1228,12 @@ impl App {
                     spans,
                     suggestion,
                     loading: pane.loading_message(),
-                    cursor_visible: is_focused && cursor_visible && self.files_focused.is_none(),
+                    cursor_visible: is_focused
+                        && cursor_visible
+                        && self.files_focused.is_none()
+                        && !searching,
+                    search_cursor: is_focused && cursor_visible && searching,
+                    search_hover: search_hover.filter(|(on, _)| *on == id).map(|(_, hit)| hit),
                     close_hovered: self.mouse.pane_close_hover == Some(id),
                 });
             }
@@ -1228,6 +1356,12 @@ impl App {
     fn handle_session_event(&mut self, id: SessionId, event: SessionEvent) {
         let Some((index, pane_id)) = self.find_session(id) else { return };
         let is_active = index == self.tabs.active_index();
+        if event == SessionEvent::Wakeup
+            && let Some(pane) = self.tabs.get_mut(index).and_then(|tab| tab.panes.get_mut(pane_id))
+            && let Some(search) = &mut pane.search
+        {
+            search.stale = true;
+        }
         let pane = || self.tabs.get(index).and_then(|tab| tab.panes.get(pane_id));
 
         match event {
@@ -1341,6 +1475,8 @@ impl App {
                 let copied = self.copy_selection();
                 if copied {
                     // Done.
+                } else if self.search_focused() {
+                    // Nothing to copy, and the program is not the target.
                 } else if self.at_prompt() {
                     // Like Warp: Ctrl+C at the prompt clears the line.
                     if let Some(tab) = self.tabs.active_mut() {
@@ -1362,6 +1498,7 @@ impl App {
             Action::FontBigger => self.set_font_size(self.font_size + 1.0),
             Action::FontSmaller => self.set_font_size(self.font_size - 1.0),
             Action::FontReset => self.set_font_size(self.config.font.size),
+            Action::Find => self.open_search(),
             Action::OpenSettings => crate::settings::open(),
             Action::ToggleSidebar => self.toggle_sidebar(),
         }
@@ -1752,6 +1889,10 @@ impl App {
             self.paste_image();
             return;
         };
+        if self.search_focused() {
+            self.on_search_key(EditorKey::Insert(text));
+            return;
+        }
         if self.at_prompt() {
             self.on_editor_key(EditorKey::Insert(text));
             return;
@@ -1778,7 +1919,7 @@ impl App {
     /// An image cannot go through a terminal: Claude Code reads it from the
     /// clipboard itself when it gets Alt+V. Other programs get nothing.
     fn paste_image(&self) {
-        if self.at_prompt() || !clipboard_has_image() {
+        if self.at_prompt() || self.search_focused() || !clipboard_has_image() {
             return;
         }
         let Some(pane) = self.focused_pane() else { return };
@@ -1899,6 +2040,16 @@ impl App {
                         // A click in a pane focuses it and starts a selection there.
                         let Some(id) = geometry.pane_at(x, y) else { return };
                         self.focus_pane(id);
+                        if let Some((_, hit)) = self.search_at(x, y) {
+                            self.on_search_hit(hit);
+                            return;
+                        }
+                        // The bar stays open, but the terminal gets the keys.
+                        if let Some(tab) = self.tabs.active_mut()
+                            && let Some(search) = &mut tab.panes.focused_mut().search
+                        {
+                            search.focused = false;
+                        }
                         let Some(pane) = self.focused_pane() else { return };
                         if pane.header.is_some_and(|h| h.contains(x, y)) {
                             return;
@@ -2090,6 +2241,11 @@ impl App {
             tab.panel_mut(panel).click(pos, true, &layout);
             self.request_redraw();
         }
+        let search_hover = self.search_at(x, y);
+        if search_hover != self.mouse.search_hover {
+            self.mouse.search_hover = search_hover;
+            self.request_redraw();
+        }
         let close_hover = self.pane_close_at(x, y);
         if close_hover != self.mouse.pane_close_hover {
             self.mouse.pane_close_hover = close_hover;
@@ -2220,6 +2376,9 @@ struct PaneFrame<'a> {
     suggestion: Option<String>,
     loading: Option<String>,
     cursor_visible: bool,
+    /// The cursor of the search bar shows.
+    search_cursor: bool,
+    search_hover: Option<search::Hit>,
     /// The pointer is on the X of its bar.
     close_hovered: bool,
 }
@@ -2238,6 +2397,10 @@ fn paint_pane(p: &mut Painter<'_>, theme: &Theme, frame: &PaneFrame<'_>, scale: 
         let shifted = [x, y - f32::from(pane.view.shift) * row_h];
         blocks::paint_backgrounds(p, screen, theme, layout.area, shifted, row_h, scale);
         p.grid(layout.content_origin, screen, pane.view.shift);
+    }
+    if let Some(search) = &pane.search {
+        let bar = search::Bar::layout(layout.area, scale);
+        bar.paint(p, theme, scale, search, frame.search_cursor, frame.search_hover);
     }
     match layout.input {
         Some(rect) => {
@@ -2327,13 +2490,28 @@ impl ApplicationHandler<AppEvent> for App {
                     {
                         return;
                     }
-                    if let Some(action) = keymap::shortcut(&event.logical_key, self.modifiers) {
+                    if let Some(action) = keymap::shortcut(&event.logical_key, self.modifiers)
+                        && action != Action::Find
+                    {
                         self.run_action(action);
                     }
                     return;
                 }
-                if let Some(action) = keymap::shortcut(&event.logical_key, self.modifiers) {
+                // Programs on the whole screen have their own Ctrl+F (a page
+                // down in vim and less).
+                let full_screen = self.focused_pane().is_some_and(|pane| pane.full_screen);
+                if let Some(action) = keymap::shortcut(&event.logical_key, self.modifiers)
+                    && !(action == Action::Find && full_screen)
+                {
                     self.run_action(action);
+                    return;
+                }
+                if self.search_focused() {
+                    let text = event.text.as_ref().map(|t| t.as_str());
+                    if let Some(key) = keymap::editor_key(&event.logical_key, text, self.modifiers)
+                    {
+                        self.on_search_key(key);
+                    }
                     return;
                 }
                 if self.at_prompt() {
@@ -2378,8 +2556,8 @@ impl ApplicationHandler<AppEvent> for App {
         // while the shell starts (the cursor shows under the message).
         let now = Instant::now();
         let starting = self.focused_pane().is_some_and(|pane| !pane.ready);
-        let blinking =
-            self.focused && (self.at_prompt() || starting || self.files_focused.is_some());
+        let typing = self.at_prompt() || self.files_focused.is_some() || self.search_focused();
+        let blinking = self.focused && (typing || starting);
         if blinking && self.blink.visible(now) != self.cursor_shown {
             self.pacer.pending = true;
         }

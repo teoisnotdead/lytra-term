@@ -21,6 +21,7 @@ use lytra_term_core::{
 };
 
 use crate::color::ColorResolver;
+use crate::find::{self, TextMatch};
 use crate::input::{InputMode, MouseReport};
 use crate::integration::{assemble_blocks, parse_block_uri};
 use crate::shell::ShellCommand;
@@ -193,6 +194,38 @@ impl Session {
     /// Scrolls the viewport through the history; positive goes up.
     pub fn scroll(&self, lines: i32) {
         self.term.lock().scroll_display(Scroll::Delta(lines));
+    }
+
+    /// Where `query` appears in the screen and its history, oldest first.
+    pub fn find(&self, query: &str) -> Vec<TextMatch> {
+        find::find(&self.term.lock(), query)
+    }
+
+    /// The first visible row, counted like [`TextMatch`] does.
+    pub fn view_top(&self) -> usize {
+        let term = self.term.lock();
+        term.grid().history_size() - term.grid().display_offset()
+    }
+
+    /// Scrolls so that row `row` of the text shows at `at` in the viewport,
+    /// as far as there is text.
+    pub fn scroll_to(&self, row: usize, at: u16) {
+        let mut term = self.term.lock();
+        let grid = term.grid();
+        let target = (grid.history_size() + usize::from(at)).saturating_sub(row);
+        let delta = target as i64 - grid.display_offset() as i64;
+        term.scroll_display(Scroll::Delta(i32::try_from(delta).unwrap_or(0)));
+    }
+
+    pub fn scroll_to_bottom(&self) {
+        self.term.lock().scroll_display(Scroll::Bottom);
+    }
+
+    /// The view is up in the history while the shell waits for a command
+    /// below it.
+    pub fn prompt_below(&self) -> bool {
+        let term = self.term.lock();
+        term.grid().display_offset() != 0 && find::prompt_line(&term).is_some()
     }
 
     pub fn input_mode(&self) -> InputMode {
