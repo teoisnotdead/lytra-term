@@ -292,7 +292,9 @@ fn paint_menu(p: &mut Painter<'_>, theme: &Theme, b: &BoxView<'_>, menu: &Menu, 
         let panel = Rect::new(b.rect.x, b.rect.y - h, b.rect.w, h);
         p.rect(panel.x, panel.y, panel.w, panel.h, theme.background);
         p.rect(panel.x, panel.y, panel.w, 1.0, theme.border);
-        (panel, b.text_x, panel.x + panel.w - b.text_x)
+        // Same margin on the right as the text has on the left.
+        let margin = b.text_x - panel.x;
+        (panel, b.text_x, panel.x + panel.w - margin)
     } else {
         // Completions float over the terminal, sized to their names.
         let panel = Rect::new(left, b.rect.y - h - s(6.0), w, h);
