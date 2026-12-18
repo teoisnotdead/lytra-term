@@ -15,7 +15,7 @@ size = 9.75                     # en puntos: 9.75 pt = 13 px, el tamaño de Warp
 [shell]
 # program = "pwsh.exe"          # por defecto: PowerShell 7 si está instalado
 # args = ["-NoLogo"]
-# working_directory = "C:\\Users\\yo\\proyectos"
+# working_directory = "C:\\Users\\yo\\proyectos"  # carpeta de la primera pestaña; las demás, la del panel actual
 # integration = true            # bloques estilo Warp y carpeta en la pestaña (PowerShell)
 
 [window]

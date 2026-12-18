@@ -79,6 +79,8 @@ impl SessionObserver for ProxyObserver {
 /// One shell in a tab, with its own input box.
 #[derive(Debug)]
 struct Pane {
+    /// Where its shell started: its folder until the first prompt tells.
+    started_in: Option<PathBuf>,
     session: Session,
     /// Title set by the shell, if any.
     title: Option<String>,
@@ -597,11 +599,12 @@ impl App {
         self.request_redraw();
     }
 
-    /// Starts a shell sized for `layout`.
+    /// Starts a shell sized for `layout`, in the folder of the focused one.
     fn spawn_pane(&mut self, layout: Layout) -> anyhow::Result<Pane> {
         let id = SessionId(self.next_session);
         self.next_session += 1;
 
+        let working_directory = self.new_shell_folder();
         let configured = &self.config.shell;
         let integrate = configured.integration;
         let shell = self
@@ -611,12 +614,13 @@ impl App {
             shell.as_ref().map_or_else(|| "shell".to_owned(), ShellCommand::display_name);
         let options = SpawnOptions {
             shell,
-            working_directory: configured.working_directory.clone(),
+            working_directory,
             scrollback_lines: self.config.scrollback.lines,
         };
         let session =
             Session::spawn(id, &options, layout.grid, layout.cell, Arc::clone(&self.observer))?;
         Ok(Pane {
+            started_in: options.working_directory,
             session,
             title: None,
             shell_name,
@@ -1770,14 +1774,23 @@ impl App {
         }
     }
 
+    /// Where a new shell starts: in the folder of the focused one, or, when
+    /// that is gone or is not a folder (`HKCU:\`), in the configured one.
+    fn new_shell_folder(&self) -> Option<PathBuf> {
+        self.focused_folder()
+            .filter(|folder| folder.is_dir())
+            .or_else(|| self.config.shell.working_directory.clone())
+    }
+
     /// The folder of the focused shell: from its prompt when the shell
-    /// integration reports it, else where new shells start.
+    /// integration reports it, else where it started.
     fn focused_folder(&self) -> Option<PathBuf> {
         let from_prompt = self.focused_pane().and_then(|pane| {
             let prompt = pane.view.prompt.as_ref().or(pane.view.last_prompt.as_ref())?;
             complete::expand_home(&prompt.path)
         });
         from_prompt
+            .or_else(|| self.focused_pane()?.started_in.clone())
             .or_else(|| self.config.shell.working_directory.clone())
             .or_else(|| std::env::current_dir().ok())
     }

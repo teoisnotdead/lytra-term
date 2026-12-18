@@ -28,7 +28,7 @@
 [shell]
 # program = "pwsh.exe"          # por defecto: PowerShell 7 si está instalado
 # args = ["-NoLogo"]
-# working_directory = "C:\\Users\\yo\\proyectos"
+# working_directory = "C:\\Users\\yo\\proyectos"  # carpeta de la primera pestaña; las demás, la del panel actual
 # integration = true            # bloques estilo Warp y caja de entrada (PowerShell)
 
 [renderer]
