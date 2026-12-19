@@ -10,7 +10,7 @@ use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{self, Term, TermMode};
 use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi::{CursorShape as VteCursorShape, CursorStyle};
@@ -185,7 +185,11 @@ impl Session {
         }
         self.grid = grid;
         self.cell = cell;
-        self.term.lock().resize(Dims(grid));
+        {
+            let mut term = self.term.lock();
+            drop_stale_headers(&mut term);
+            term.resize(Dims(grid));
+        }
         if let Err(err) = self.sender.send(Msg::Resize(window_size(grid, cell))) {
             log::debug!("session {:?}: resize after exit: {err:?}", self.id);
         }
@@ -350,6 +354,50 @@ impl Session {
 const BLOCK_SCAN_LIMIT: i32 = 5000;
 /// Rows a wrapped header may take, at most.
 const MAX_HEADER_ROWS: u16 = 8;
+
+/// Blanks the pieces of old header copies in the history.
+///
+/// When a pane gets narrower, the first rows of a header that now wraps go
+/// to the history, and then ConPTY paints the whole header again below them
+/// (see [`blocks`]). Those rows still say that their text goes on in the next
+/// one: in a wider pane they would join the new copy, "~\\lytra-te~\\lytra-term",
+/// and its end could be left alone on a row of its own.
+fn drop_stale_headers<T>(term: &mut Term<T>) {
+    let grid = term.grid_mut();
+    let cols = grid.columns();
+    let oldest = -i32::try_from(grid.history_size()).unwrap_or(0);
+    let mut stale = Vec::new();
+    {
+        let grid = &*grid;
+        let tagged = |line: i32| {
+            let link = grid[Line(line)][Column(0)].hyperlink();
+            link.is_some_and(|link| parse_block_uri(link.uri()).is_some())
+        };
+        let text = |line: i32| (0..cols).map(move |col| grid[Line(line)][Column(col)].c);
+        // Where the copy being looked at starts: rows with the tag and
+        // nothing between them. The first row again means a new copy.
+        let mut start = None;
+        for line in oldest..=0 {
+            if !tagged(line) {
+                start = None;
+                continue;
+            }
+            match start {
+                Some(first) if text(first).eq(text(line)) => {
+                    stale.extend(first..line);
+                    start = Some(line);
+                }
+                Some(_) => {}
+                None => start = Some(line),
+            }
+        }
+    }
+    for line in stale {
+        for col in 0..cols {
+            grid[Line(line)][Column(col)] = Cell::default();
+        }
+    }
+}
 
 /// Finds the command blocks touching the viewport (see [`crate::integration`]).
 fn blocks<T>(term: &Term<T>, display_offset: i32) -> Vec<BlockView> {
@@ -521,5 +569,51 @@ impl EventListener for Listener {
             | Event::CursorBlinkingChange => return,
         };
         self.observer.on_event(self.id, event);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alacritty_terminal::event::VoidListener;
+    use alacritty_terminal::term::Config;
+    use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
+
+    use super::*;
+
+    fn lines(term: &Term<VoidListener>) -> Vec<String> {
+        let grid = term.grid();
+        let oldest = -(grid.history_size() as i32);
+        (oldest..grid.screen_lines() as i32)
+            .map(|line| {
+                let row = &grid[Line(line)];
+                let text: String = (0..grid.columns()).map(|col| row[Column(col)].c).collect();
+                text.trim_end().to_owned()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn old_header_copies_do_not_join_the_new_one() {
+        let header = r"~\Desktop\lytra-term git:(main)";
+        let dims = |cols, rows| Dims(GridSize { cols, rows });
+        let mut term = Term::new(Config::default(), &dims(29, 2), VoidListener);
+        // What is left after narrowing: the first row of the old copy, which
+        // goes on in the new one.
+        let output = format!(
+            "antes\r\n\r\n\x1b]8;;lytra-term:block?s=-\x1b\\{}{header}\x1b]8;;\x1b\\\r\nls\r\nuno\r\ndos",
+            &header[..29]
+        );
+        Processor::<StdSyncHandler>::new().advance(&mut term, output.as_bytes());
+        assert_eq!(lines(&term)[2..5], [&header[..29], &header[..29], "n)"]);
+
+        drop_stale_headers(&mut term);
+        term.resize(dims(92, 2));
+        assert_eq!(lines(&term), ["antes", "", "", header, "ls", "uno", "dos"]);
+
+        // A header that only wraps keeps all its rows.
+        term.resize(dims(29, 2));
+        drop_stale_headers(&mut term);
+        term.resize(dims(92, 2));
+        assert_eq!(lines(&term)[3], header);
     }
 }
