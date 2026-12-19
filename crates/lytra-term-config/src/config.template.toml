@@ -26,10 +26,10 @@
 # wheel_lines = 3               # líneas por paso de la rueda del ratón
 
 [shell]
-# program = "pwsh.exe"          # por defecto: PowerShell 7 si está instalado
+# program = "pwsh.exe"          # por defecto: PowerShell 7 si está instalado; Git Bash: "C:/Program Files/Git/bin/bash.exe"
 # args = ["-NoLogo"]
 # working_directory = "C:\\Users\\yo\\proyectos"  # carpeta de la primera pestaña; las demás, la del panel actual
-# integration = true            # bloques estilo Warp y caja de entrada (PowerShell)
+# integration = true            # bloques estilo Warp y caja de entrada (PowerShell y Bash)
 
 [renderer]
 # "cpu": dibuja con el procesador (~10 MB de memoria, recomendado).

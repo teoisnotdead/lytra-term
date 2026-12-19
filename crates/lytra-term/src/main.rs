@@ -27,6 +27,7 @@ mod settings;
 mod sidebar;
 mod tabs;
 mod tooltip;
+mod zoom;
 
 use anyhow::Context;
 use lytra_term_config::Config;

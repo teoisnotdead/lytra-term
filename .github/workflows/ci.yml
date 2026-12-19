@@ -29,3 +29,5 @@ jobs:
         run: cargo clippy --workspace --all-targets
       - name: Test
         run: cargo test --workspace
+      - name: Test with a real Bash
+        run: cargo test -p lytra-term-terminal --test bash_blocks -- --ignored

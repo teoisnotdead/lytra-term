@@ -13,10 +13,10 @@ family = "Hack"                 # incluida en Lytra Term, como en Warp; o "Casca
 size = 9.75                     # en puntos: 9.75 pt = 13 px, el tamaño de Warp
 
 [shell]
-# program = "pwsh.exe"          # por defecto: PowerShell 7 si está instalado
+# program = "pwsh.exe"          # por defecto: PowerShell 7 si está instalado; Git Bash: "C:/Program Files/Git/bin/bash.exe"
 # args = ["-NoLogo"]
 # working_directory = "C:\\Users\\yo\\proyectos"  # carpeta de la primera pestaña; las demás, la del panel actual
-# integration = true            # bloques estilo Warp y carpeta en la pestaña (PowerShell)
+# integration = true            # bloques estilo Warp y carpeta en la pestaña (PowerShell y Bash)
 
 [window]
 padding = 16.0

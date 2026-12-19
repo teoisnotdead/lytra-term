@@ -1,7 +1,7 @@
 //! Commands run from the input box, shared by all tabs.
 //!
-//! At startup it is filled from PowerShell's own history file (PSReadLine),
-//! which has no times, and then from Lytra Term's own file, which records when
+//! At startup it is filled from the shell's own history file: PowerShell's
+//! (PSReadLine), which has no times, or Bash's; and then from Lytra Term's own file, which records when
 //! each command ran (`%APPDATA%\lytra-term\history.tsv`: `<unix seconds>\t<command>`
 //! per line). Lytra Term does not write PSReadLine's file: PSReadLine records each
 //! line Lytra Term sends to the prompt by itself.
@@ -9,6 +9,8 @@
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use lytra_term_terminal::Syntax;
 
 /// Most commands remembered.
 const LIMIT: usize = 5000;
@@ -29,11 +31,23 @@ pub struct History {
 }
 
 impl History {
-    /// Reads PSReadLine's history file and Lytra Term's own, if there are any.
-    pub fn load() -> Self {
+    /// Reads the shell's history file and Lytra Term's own, if there are any.
+    pub fn load(syntax: Syntax) -> Self {
         let mut history = Self::default();
-        if let Some(text) = psreadline_file().and_then(|path| std::fs::read_to_string(path).ok()) {
-            history.extend_from_psreadline(&text);
+        match syntax {
+            Syntax::PowerShell => {
+                let file = psreadline_file();
+                if let Some(text) = file.and_then(|path| std::fs::read_to_string(path).ok()) {
+                    history.extend_from_psreadline(&text);
+                }
+            }
+            Syntax::Posix => {
+                let file = dirs::home_dir().map(|home| home.join(".bash_history"));
+                // Any program may have written there: not always valid UTF-8.
+                if let Some(text) = file.and_then(|path| std::fs::read(path).ok()) {
+                    history.extend_from_bash(&String::from_utf8_lossy(&text));
+                }
+            }
         }
         let file = dirs::data_dir().map(|dir| dir.join("lytra-term").join("history.tsv"));
         if let Some(text) = file.as_ref().and_then(|path| std::fs::read_to_string(path).ok()) {
@@ -130,6 +144,20 @@ impl History {
         }
     }
 
+    /// Bash's format: one command per line; with HISTTIMEFORMAT set, after a
+    /// line with its time, `#1766016000`.
+    fn extend_from_bash(&mut self, text: &str) {
+        let mut time = None;
+        for line in text.lines() {
+            match line.strip_prefix('#').and_then(|rest| rest.parse().ok()) {
+                Some(secs) => time = Some(secs),
+                None => {
+                    self.add(line, time.take());
+                }
+            }
+        }
+    }
+
     fn extend_from_own(&mut self, text: &str) {
         for line in text.lines() {
             if let Some((time, command)) = line.split_once('\t') {
@@ -200,6 +228,17 @@ mod tests {
         assert_eq!(h.suggest("cargo "), Some("cargo run"));
         assert_eq!(h.suggest("cargo run"), None, "nothing to add");
         assert_eq!(h.suggest(""), None);
+    }
+
+    #[test]
+    fn reads_bash_files_with_and_without_times() {
+        let mut h = History::default();
+        h.extend_from_bash("ls\n#1766016000\ngit status\n# a note\n");
+        let entries: Vec<_> = h.entries.iter().map(|e| (e.command.as_str(), e.time)).collect();
+        assert_eq!(
+            entries,
+            [("ls", None), ("git status", Some(1_766_016_000)), ("# a note", None)]
+        );
     }
 
     #[test]

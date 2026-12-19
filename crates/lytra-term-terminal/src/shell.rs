@@ -7,7 +7,25 @@ pub struct ShellCommand {
     pub args: Vec<String>,
 }
 
+/// How a shell reads a command line: what paths look like and how they are
+/// quoted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Syntax {
+    #[default]
+    PowerShell,
+    /// Bash, Zsh and the like. On Windows too their paths go with `/`: `\\`
+    /// is not a separator for them.
+    Posix,
+}
+
 impl ShellCommand {
+    pub fn syntax(&self) -> Syntax {
+        match self.display_name().as_str() {
+            "Bash" | "Zsh" | "Fish" | "sh" | "dash" | "ksh" => Syntax::Posix,
+            _ => Syntax::PowerShell,
+        }
+    }
+
     /// Human-friendly name, e.g. `C:\...\pwsh.exe` -> `PowerShell`.
     pub fn display_name(&self) -> String {
         // Both separators, whatever the OS: a config written on Windows
@@ -54,6 +72,13 @@ mod tests {
 
     fn cmd(program: &str) -> ShellCommand {
         ShellCommand { program: program.into(), args: Vec::new() }
+    }
+
+    #[test]
+    fn syntax_follows_the_shell() {
+        assert_eq!(cmd(r"C:\Program Files\Git\bin\bash.exe").syntax(), Syntax::Posix);
+        assert_eq!(cmd("/bin/zsh").syntax(), Syntax::Posix);
+        assert_eq!(cmd("pwsh").syntax(), Syntax::PowerShell);
     }
 
     #[test]

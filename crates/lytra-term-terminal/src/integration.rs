@@ -2,15 +2,19 @@
 //! terminal knows where each command block starts and how it ended.
 //!
 //! The shell tags every prompt header with an OSC 8 hyperlink whose URI is
-//! `lytra-term:block?s=<0|1|->&d=<ms>`. Because the tag is stored in the grid
+//! `lytra-term:block?s=<0|1|->&d=<ms>`, plus `&t=1` on the first character. Because the tag is stored in the grid
 //! cells, block boundaries move with the text when it scrolls or reflows,
 //! with no bookkeeping of line numbers on our side.
+
+use std::io;
+use std::path::{Path, PathBuf};
 
 use lytra_term_core::{BlockStatus, BlockView};
 
 use crate::ShellCommand;
 
 const POWERSHELL_SCRIPT: &str = include_str!("integration/lytra-term.ps1");
+const BASH_SCRIPT: &str = include_str!("integration/lytra-term.bash");
 
 /// URI prefix of a block header tag.
 pub(crate) const BLOCK_URI_PREFIX: &str = "lytra-term:block?";
@@ -21,6 +25,8 @@ pub(crate) struct BlockMark {
     /// `None`: no command ran (empty line, Ctrl+C, first prompt).
     pub succeeded: Option<bool>,
     pub duration_ms: Option<u64>,
+    /// This is the first character of the header.
+    pub start: bool,
 }
 
 /// Parses a header tag URI; `None` if it is not one of ours.
@@ -32,6 +38,7 @@ pub(crate) fn parse_block_uri(uri: &str) -> Option<BlockMark> {
             Some(("s", "0")) => mark.succeeded = Some(true),
             Some(("s", "1")) => mark.succeeded = Some(false),
             Some(("d", ms)) => mark.duration_ms = ms.parse().ok(),
+            Some(("t", "1")) => mark.start = true,
             _ => {}
         }
     }
@@ -41,7 +48,12 @@ pub(crate) fn parse_block_uri(uri: &str) -> Option<BlockMark> {
 impl ShellCommand {
     /// True for shells Lytra Term has an integration script for.
     pub fn supports_integration(&self) -> bool {
-        self.display_name() == "PowerShell"
+        match self.display_name().as_str() {
+            "PowerShell" => true,
+            // Not when it was asked to run something or to skip its files.
+            "Bash" => self.args.iter().all(|arg| is_interactive_flag(arg) || is_login_flag(arg)),
+            _ => false,
+        }
     }
 
     /// Adds the integration script to the shell's arguments, if supported.
@@ -49,13 +61,66 @@ impl ShellCommand {
     /// prompt.
     #[must_use]
     pub fn with_integration(mut self) -> Self {
-        if self.supports_integration() {
+        if !self.supports_integration() {
+            return self;
+        }
+        if self.display_name() == "Bash" {
+            // Like the terminals people know: Git Bash and the Mac's start
+            // login shells, the ones on Linux do not.
+            let login = cfg!(any(windows, target_os = "macos"))
+                || self.args.iter().any(|arg| is_login_flag(arg));
+            match write_bash_script(login) {
+                Ok(path) => self.args = vec!["--rcfile".into(), path, "-i".into()],
+                Err(err) => log::error!("no shell integration: could not write its script: {err}"),
+            }
+        } else {
             self.args.push("-NoExit".into());
             self.args.push("-EncodedCommand".into());
             self.args.push(powershell_encoded_command(POWERSHELL_SCRIPT));
         }
         self
     }
+}
+
+fn is_interactive_flag(arg: &str) -> bool {
+    arg == "-i"
+}
+
+fn is_login_flag(arg: &str) -> bool {
+    matches!(arg, "--login" | "-l" | "-li" | "-il")
+}
+
+/// Bash only takes the script as a file. Returns its path as Bash reads it.
+fn write_bash_script(login: bool) -> io::Result<String> {
+    let dir = dirs::cache_dir()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no cache folder"))?
+        .join("lytra-term");
+    let name = if login { "login.bash" } else { "interactive.bash" };
+    let path = dir.join(name);
+    write_if_changed(&path, &bash_script(login))?;
+    Ok(shell_path(path))
+}
+
+fn shell_path(path: PathBuf) -> String {
+    let path = path.to_string_lossy().into_owned();
+    if cfg!(windows) { path.replace('\\', "/") } else { path }
+}
+
+fn bash_script(login: bool) -> String {
+    // Git may have checked the script out with Windows line endings.
+    let script = BASH_SCRIPT.replace("\r\n", "\n");
+    if login { format!("__lytra_term_login=1\n{script}") } else { script }
+}
+
+/// Other tabs may be reading the file: it is left alone when it is the same.
+fn write_if_changed(path: &Path, text: &str) -> io::Result<()> {
+    if std::fs::read_to_string(path).is_ok_and(|old| old == text) {
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, text)
 }
 
 /// `-EncodedCommand` takes base64 of the script's UTF-16LE bytes. This avoids
@@ -138,15 +203,18 @@ mod tests {
     #[test]
     fn parses_block_uris() {
         let mark = parse_block_uri("lytra-term:block?s=1&d=117");
-        assert_eq!(mark, Some(BlockMark { succeeded: Some(false), duration_ms: Some(117) }));
+        let expected = BlockMark { succeeded: Some(false), duration_ms: Some(117), start: false };
+        assert_eq!(mark, Some(expected));
+        let start = parse_block_uri("lytra-term:block?s=1&d=117&t=1");
+        assert_eq!(start, Some(BlockMark { start: true, ..expected }));
         assert_eq!(parse_block_uri("lytra-term:block?s=-"), Some(BlockMark::default()));
         assert_eq!(parse_block_uri("https://example.com"), None);
     }
 
     #[test]
     fn blocks_take_status_from_the_next_header() {
-        let ok = BlockMark { succeeded: Some(true), duration_ms: Some(5) };
-        let failed = BlockMark { succeeded: Some(false), duration_ms: Some(9) };
+        let ok = BlockMark { succeeded: Some(true), duration_ms: Some(5), start: true };
+        let failed = BlockMark { succeeded: Some(false), duration_ms: Some(9), start: true };
         let headers = [(-3, BlockMark::default()), (2, ok), (6, failed)];
         let blocks = assemble_blocks(&headers, 9, 1);
         let summary: Vec<_> =
@@ -162,11 +230,18 @@ mod tests {
     }
 
     #[test]
-    fn integration_only_for_powershell() {
+    fn each_shell_gets_its_script() {
         let pwsh = ShellCommand { program: "pwsh.exe".into(), args: vec!["-NoLogo".into()] };
         let args = pwsh.with_integration().args;
         assert_eq!(&args[..3], ["-NoLogo", "-NoExit", "-EncodedCommand"]);
-        let bash = ShellCommand { program: "/bin/bash".into(), args: Vec::new() };
-        assert!(bash.with_integration().args.is_empty());
+        let shell = |program: &str, args: &[&str]| ShellCommand {
+            program: program.into(),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        };
+        assert!(shell("/bin/bash", &["--login", "-i"]).supports_integration());
+        assert!(!shell("/bin/bash", &["-c", "top"]).supports_integration());
+        assert!(shell("/usr/bin/fish", &[]).with_integration().args.is_empty());
+        assert!(bash_script(true).starts_with("__lytra_term_login=1\n"));
+        assert!(!bash_script(false).contains('\r'), "Bash would not read it");
     }
 }

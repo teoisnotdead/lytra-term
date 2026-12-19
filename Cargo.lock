@@ -1099,6 +1099,7 @@ name = "lytra-term-terminal"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
+ "dirs",
  "log",
  "lytra-term-config",
  "lytra-term-core",

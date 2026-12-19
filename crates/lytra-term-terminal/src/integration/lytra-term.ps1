@@ -9,7 +9,8 @@
 #
 # The header is wrapped in an OSC 8 hyperlink whose URI carries the result of
 # the previous command, e.g. "lytra-term:block?s=1&d=117" (s: 0 ok / 1 failed,
-# d: duration in ms). The tag lives in the grid cells, so it scrolls and
+# d: duration in ms). On the first character it ends in "&t=1": a resize can
+# leave pieces of a header behind, and this tells where a whole one starts. The tag lives in the grid cells, so it scrolls and
 # reflows with the text. The window title is set to the short path.
 
 $global:__lytra_term = @{ LastId = -1 }
@@ -64,5 +65,8 @@ function global:prompt {
     # prompt, after cls).
     $lead = "`n"
     if ($Host.UI.RawUI.CursorPosition.Y -eq 0) { $lead = '' }
-    "$lead$e]8;;lytra-term:block?$meta$st$e[38;2;178;178;178m$short$git$e[0m$e]8;;$st`n$e[0m"
+    $header = "$short$git"
+    $first, $rest = $header.Substring(0, 1), $header.Substring(1)
+    $link = "$e]8;;lytra-term:block?$meta"
+    "$lead$link&t=1$st$e[38;2;178;178;178m$first$link$st$rest$e[0m$e]8;;$st`n$e[0m"
 }

@@ -1,12 +1,13 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
-use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::grid::{Dimensions, Grid, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::sync::FairMutex;
@@ -23,7 +24,7 @@ use lytra_term_core::{
 use crate::color::ColorResolver;
 use crate::find::{self, TextMatch};
 use crate::input::{InputMode, MouseReport};
-use crate::integration::{assemble_blocks, parse_block_uri};
+use crate::integration::{BlockMark, assemble_blocks, parse_block_uri};
 use crate::shell::ShellCommand;
 
 /// Something that happened in a session that the UI may need to react to.
@@ -333,6 +334,16 @@ impl Session {
             Some(CursorView { col, row, shape, color: theme.accent })
         });
 
+        for row in 0..self.grid.rows {
+            for piece in loose_pieces(term.grid(), i32::from(row) - offset) {
+                for col in piece {
+                    if let Some(slot) = u16::try_from(col).ok().and_then(|c| out.get_mut(c, row)) {
+                        slot.ch = ' ';
+                    }
+                }
+            }
+        }
+
         out.blocks = blocks(&term, offset);
         // The command line, right below each header, is drawn bold.
         let blocks = std::mem::take(&mut out.blocks);
@@ -354,6 +365,56 @@ impl Session {
 const BLOCK_SCAN_LIMIT: i32 = 5000;
 /// Rows a wrapped header may take, at most.
 const MAX_HEADER_ROWS: u16 = 8;
+
+/// The tag of the header this cell is part of.
+fn header_tag(grid: &Grid<Cell>, line: i32, col: usize) -> Option<BlockMark> {
+    parse_block_uri(grid[Line(line)][Column(col)].hyperlink()?.uri())
+}
+
+/// The columns of `line` with pieces of a header whose start is gone.
+///
+/// While a pane is being dragged, the terminal and ConPTY each wrap the text
+/// for a moment in their own way, and ConPTY paints over what it believes is
+/// there: the end of a wrapped header, "n)", can stay without the rest.
+fn loose_pieces(grid: &Grid<Cell>, line: i32) -> Vec<Range<usize>> {
+    let cols = grid.columns();
+    let mut pieces = Vec::new();
+    let mut col = 0;
+    while col < cols {
+        let Some(tag) = header_tag(grid, line, col) else {
+            col += 1;
+            continue;
+        };
+        // Up to the end of the link, or to where another header starts.
+        let from = col;
+        col += 1;
+        while col < cols && header_tag(grid, line, col).is_some_and(|tag| !tag.start) {
+            col += 1;
+        }
+        if !tag.start && !(from == 0 && goes_on_from_above(grid, line)) {
+            pieces.push(from..col);
+        }
+    }
+    pieces
+}
+
+/// Whether the header text at the left of `line` starts in a row above.
+fn goes_on_from_above(grid: &Grid<Cell>, line: i32) -> bool {
+    let cols = grid.columns();
+    let oldest = -i32::try_from(grid.history_size()).unwrap_or(0);
+    for above in (oldest..line).rev() {
+        // A wide character that did not fit leaves the last column empty.
+        let end = if header_tag(grid, above, cols - 1).is_some() { cols } else { cols - 1 };
+        for col in (0..end).rev() {
+            match header_tag(grid, above, col) {
+                Some(tag) if tag.start => return true,
+                Some(_) => {}
+                None => return false,
+            }
+        }
+    }
+    false
+}
 
 /// Blanks the pieces of old header copies in the history.
 ///
@@ -395,6 +456,14 @@ fn drop_stale_headers<T>(term: &mut Term<T>) {
     for line in stale {
         for col in 0..cols {
             grid[Line(line)][Column(col)] = Cell::default();
+        }
+    }
+    // Only in the history: ConPTY paints the screen again after a resize.
+    for line in oldest..0 {
+        for piece in loose_pieces(grid, line) {
+            for col in piece {
+                grid[Line(line)][Column(col)] = Cell::default();
+            }
         }
     }
 }
@@ -445,7 +514,7 @@ fn blocks<T>(term: &Term<T>, display_offset: i32) -> Vec<BlockView> {
         if continues(line) {
             return None;
         }
-        tagged(line).map(|mark| (line, mark))
+        tagged(line).filter(|mark| mark.start).map(|mark| (line, mark))
     };
     let last = i32::try_from(grid.screen_lines()).unwrap_or(1) - 1;
     let first_visible = -display_offset;
@@ -592,6 +661,36 @@ mod tests {
             .collect()
     }
 
+    /// A header like the scripts write it.
+    fn tagged(header: &str) -> String {
+        let link = "\x1b]8;;lytra-term:block?s=-";
+        format!("{link}&t=1\x1b\\{}{link}\x1b\\{}", &header[..1], &header[1..])
+    }
+
+    #[test]
+    fn pieces_without_the_start_of_their_header_are_found() {
+        let dims = Dims(GridSize { cols: 10, rows: 6 });
+        let mut term = Term::new(Config::default(), &dims, VoidListener);
+        let link = "\x1b]8;;lytra-term:block?s=-\x1b\\";
+        let end = "\x1b]8;;\x1b\\";
+        let output = format!(
+            "{link}n){end}\r\nab {link}n){end} c\r\n{link}n){}{end}\r\n{}{end}",
+            tagged("~\\x"),
+            tagged("~\\lytra git:(main)"),
+        );
+        Processor::<StdSyncHandler>::new().advance(&mut term, output.as_bytes());
+        let pieces: Vec<_> = (0..6)
+            .flat_map(|line| {
+                loose_pieces(term.grid(), line).into_iter().map(move |p| (line, p.start, p.end))
+            })
+            .collect();
+        // The last header wraps: its second row is not a loose piece.
+        assert_eq!(lines(&term)[4], "t:(main)");
+        assert_eq!(pieces, [(0, 0, 2), (1, 3, 5), (2, 0, 2)]);
+        let tops: Vec<_> = blocks(&term, 0).iter().map(|b| b.top).collect();
+        assert_eq!(tops, [3]);
+    }
+
     #[test]
     fn old_header_copies_do_not_join_the_new_one() {
         let header = r"~\Desktop\lytra-term git:(main)";
@@ -600,8 +699,9 @@ mod tests {
         // What is left after narrowing: the first row of the old copy, which
         // goes on in the new one.
         let output = format!(
-            "antes\r\n\r\n\x1b]8;;lytra-term:block?s=-\x1b\\{}{header}\x1b]8;;\x1b\\\r\nls\r\nuno\r\ndos",
-            &header[..29]
+            "antes\r\n\r\n{}{}\x1b]8;;\x1b\\\r\nls\r\nuno\r\ndos",
+            tagged(&header[..29]),
+            tagged(header)
         );
         Processor::<StdSyncHandler>::new().advance(&mut term, output.as_bytes());
         assert_eq!(lines(&term)[2..5], [&header[..29], &header[..29], "n)"]);

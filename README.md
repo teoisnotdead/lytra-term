@@ -20,6 +20,8 @@ webview.
 - [x] Avisos: cuando Claude Code termina o pide algo (o un programa hace sonar la campana) y no lo estás mirando, su pestaña muestra un punto y el icono de la barra de tareas parpadea
 - [x] Buscar en la terminal con `Ctrl+F`: en pantalla y en todo el historial, sin distinguir mayúsculas, con los resultados resaltados
 - [ ] IME
+- [x] Bash (también Git Bash en Windows) con lo mismo que PowerShell: bloques, caja de entrada, historial de `~/.bash_history`, autocompletado y coloreado. Se elige con `[shell] program`
+- [ ] Zsh, el shell de macOS, con lo mismo
 - [x] Explorador de archivos: los archivos y carpetas que ignora `.gitignore` se ven más apagados, como en VS Code
 - [x] Una pestaña o un panel nuevo se abre en la carpeta de la terminal en la que estás (p. ej. desde `lytra-web` se abre en `lytra-web`)
 - [x] Barra lateral: se arrastra su línea para agrandarla o achicarla (hasta la mitad de la ventana)
@@ -61,7 +63,7 @@ cargo run --release  # el ejecutable final, con LTO: ~1 min tras cada cambio
 | `Ctrl` + clic en un enlace | Abrirlo en el navegador |
 | Clic derecho | Copiar selección, o pegar |
 | `Shift+RePág` / `Shift+AvPág` | Desplazar historial |
-| `Ctrl+=` / `Ctrl+-` / `Ctrl+0`, o `Ctrl` + rueda | Agrandar / achicar / restablecer fuente |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0`, o `Ctrl` + rueda | Agrandar / achicar / restablecer fuente. El tamaño se recuerda: las ventanas que abras después lo usan |
 | `Ctrl+F` | Buscar en la salida del panel. `Enter` / `↑` va al resultado anterior (hacia arriba), `Shift+Enter` / `↓` al siguiente, `Esc` cierra. En programas a pantalla completa (vim, less) la tecla es del programa |
 | `Ctrl+Shift+F` | Buscar en los archivos de la carpeta. `↑` / `↓` eligen un resultado, `Enter` lo abre, `Esc` vuelve a la terminal |
 | `Ctrl+Shift+B` o el botón de arriba a la izquierda | Mostrar u ocultar el explorador de archivos |

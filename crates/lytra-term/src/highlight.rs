@@ -5,11 +5,14 @@
 //! - everything else (flags, paths, values): normal.
 //!
 //! Shell commands that are not files count as programs too: PowerShell
-//! aliases (`cd`, `ls`) and cmdlets (`Get-ChildItem`).
+//! aliases (`cd`, `ls`) and cmdlets (`Get-ChildItem`), and what Bash has
+//! built in (`export`).
 
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
+
+use lytra_term_terminal::Syntax;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -74,18 +77,27 @@ fn is_subcommand(word: &str) -> bool {
 /// does not search the disk on every key.
 #[derive(Debug, Default)]
 pub struct Programs {
+    syntax: Syntax,
     known: HashMap<String, bool>,
     /// Every command name, listed the first time completion needs it.
     names: Option<Vec<String>>,
 }
 
 impl Programs {
+    pub fn new(syntax: Syntax) -> Self {
+        Self { syntax, ..Self::default() }
+    }
+
     /// Commands to offer when completing the first word: programs in the
     /// PATH, shell aliases and common cmdlets.
     pub fn names(&mut self) -> &[String] {
         self.names.get_or_insert_with(|| {
             let mut names = list_programs();
-            names.extend(SHELL_ALIASES.iter().chain(COMMON_CMDLETS).map(|s| (*s).to_owned()));
+            let (own, more) = match self.syntax {
+                Syntax::PowerShell => (SHELL_ALIASES, COMMON_CMDLETS),
+                Syntax::Posix => (BASH_BUILTINS, UNIX_TOOLS),
+            };
+            names.extend(own.iter().chain(more).map(|s| (*s).to_owned()));
             names
         })
     }
@@ -96,7 +108,11 @@ impl Programs {
             return false;
         }
         let key = name.to_ascii_lowercase();
-        if is_shell_command(&key) {
+        let built_in = match self.syntax {
+            Syntax::PowerShell => is_shell_command(&key),
+            Syntax::Posix => [BASH_BUILTINS, UNIX_TOOLS].iter().any(|l| l.contains(&name)),
+        };
+        if built_in {
             return true;
         }
         if let Some(&found) = self.known.get(&key) {
@@ -115,6 +131,22 @@ const SHELL_ALIASES: &[&str] = &[
     "ii", "irm", "iwr", "kill", "ls", "man", "md", "mkdir", "mount", "move", "mv", "ni", "popd",
     "ps", "pushd", "pwd", "r", "rd", "ren", "rm", "rmdir", "select", "set", "si", "sl", "sleep",
     "sort", "start", "tee", "type", "where", "write",
+];
+
+/// What Bash and Zsh run by themselves.
+const BASH_BUILTINS: &[&str] = &[
+    "alias", "bg", "cd", "command", "declare", "echo", "eval", "exec", "exit", "export", "fg",
+    "history", "jobs", "kill", "local", "popd", "printf", "pushd", "pwd", "read", "set", "shopt",
+    "source", "test", "time", "trap", "type", "ulimit", "umask", "unalias", "unset", "wait",
+];
+
+/// Tools every Unix has. Git Bash has them too, in a folder that is only in
+/// its own PATH.
+const UNIX_TOOLS: &[&str] = &[
+    "awk", "basename", "cat", "chmod", "clear", "cp", "curl", "cut", "date", "diff", "dirname",
+    "du", "env", "find", "grep", "gzip", "head", "less", "ln", "ls", "mkdir", "mv", "ps", "rm",
+    "rmdir", "sed", "sleep", "sort", "ssh", "tail", "tar", "tee", "touch", "tr", "uniq", "wc",
+    "which", "xargs",
 ];
 
 /// Cmdlets offered by completion (any `Verb-Noun` is colored as one).
@@ -291,6 +323,15 @@ mod tests {
         let joined: String =
             spans(line, |w| w == "claude").into_iter().map(|(r, _)| &line[r]).collect();
         assert_eq!(joined, line);
+    }
+
+    #[test]
+    fn each_shell_has_its_own_commands() {
+        let mut bash = Programs::new(Syntax::Posix);
+        assert!(bash.exists("export") && bash.exists("grep"));
+        assert!(!bash.exists("Get-ChildItem"));
+        assert!(!bash.names().contains(&"Get-ChildItem".to_owned()));
+        assert!(!Programs::default().exists("shopt"));
     }
 
     #[test]

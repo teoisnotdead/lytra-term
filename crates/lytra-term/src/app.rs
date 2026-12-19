@@ -11,7 +11,7 @@ use lytra_term_core::{CellSize, CellStyle, PixelSize, Rect, ScreenSnapshot, Sess
 use lytra_term_render::{BackendKind, FontKind, FontOptions, Painter, Renderer, TextStyle};
 use lytra_term_terminal::{
     GridPoint, Key as TermKey, Link, MouseEvent, NamedKey as TermNamedKey, Session, SessionEvent,
-    SessionObserver, ShellCommand, SpawnOptions, encode_key, encode_mouse, encode_paste,
+    SessionObserver, ShellCommand, SpawnOptions, Syntax, encode_key, encode_mouse, encode_paste,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -42,6 +42,7 @@ use crate::search::{self, Search};
 use crate::sidebar::{self, Sidebar, View as SidebarView};
 use crate::tabs::Tabs;
 use crate::tooltip::{Rest, Tip};
+use crate::zoom;
 
 const APP_NAME: &str = "Lytra Term";
 const MIN_FONT_SIZE: f32 = 6.0;
@@ -412,7 +413,8 @@ impl App {
         config_error: Option<String>,
         proxy: EventLoopProxy<AppEvent>,
     ) -> Self {
-        let font_size = config.font.size;
+        let font_size = zoom::load(config.font.size).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+        let syntax = syntax(&config);
         Self {
             config,
             config_error,
@@ -425,8 +427,8 @@ impl App {
             mouse: Mouse::default(),
             pacer: FramePacer { last_frame: Instant::now(), pending: false },
             clipboard: None,
-            programs: Programs::default(),
-            history: History::load(),
+            programs: Programs::new(syntax),
+            history: History::load(syntax),
             sidebar: Sidebar::default(),
             sidebar_click: None,
             files_focused: None,
@@ -520,12 +522,12 @@ impl App {
 
     /// The shell new tabs run, before adding the integration script.
     fn shell_command(&self) -> Option<ShellCommand> {
-        let configured = &self.config.shell;
-        configured
-            .program
-            .clone()
-            .map(|program| ShellCommand { program, args: configured.args.clone() })
-            .or_else(lytra_term_terminal::default_shell)
+        shell_command(&self.config)
+    }
+
+    /// How that shell reads a command line.
+    fn syntax(&self) -> Syntax {
+        syntax(&self.config)
     }
 
     /// The input box needs the shell integration to know when the shell waits.
@@ -1151,13 +1153,15 @@ impl App {
 
     fn on_editor_key(&mut self, key: EditorKey) {
         self.blink.reset(Instant::now());
+        let syntax = self.syntax();
         let Self { tabs, history, programs, .. } = self;
         let Some(tab) = tabs.active_mut() else { return };
         let pane = tab.panes.focused_mut();
         // The shell's folder, for completing paths.
         let cwd = pane.view.prompt.as_ref().and_then(|p| complete::expand_home(&p.path));
         let mut complete_word = |editor: &Editor| {
-            complete::complete(editor.text(), editor.cursor(), cwd.as_deref(), programs.names())
+            let (text, cursor) = (editor.text(), editor.cursor());
+            complete::complete(text, cursor, cwd.as_deref(), programs.names(), syntax)
         };
         // Typing goes back to the latest output, like in every terminal.
         pane.session.scroll_to_bottom();
@@ -1602,6 +1606,7 @@ impl App {
 
     fn set_font_size(&mut self, size: f32) {
         self.font_size = size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+        zoom::save(self.config.font.size, self.font_size);
         self.reload_font();
     }
 
@@ -2030,10 +2035,10 @@ impl App {
             // The first click opened or closed it: undo that.
             self.sidebar.click(index);
             let path = self.sidebar_relative(&row.path);
-            self.type_command(&format!("cd {}", complete::quote(&path)));
+            self.type_command(&format!("cd {}", complete::quote(&path, self.syntax())));
         } else {
             let path = self.sidebar_relative(&row.path);
-            self.type_text(&format!("{} ", complete::quote(&path)));
+            self.type_text(&format!("{} ", complete::quote(&path, self.syntax())));
         }
         self.request_redraw();
     }
@@ -2135,8 +2140,13 @@ impl App {
             return Some(text);
         }
         let files = clipboard.get().file_list().ok().filter(|files| !files.is_empty())?;
+        // To a program (Claude Code) they go as the system writes them.
+        let for_bash = self.at_prompt() && self.syntax() == Syntax::Posix;
         let quoted = |path: &PathBuf| {
             let path = path.display().to_string();
+            if for_bash {
+                return complete::quote(&path, Syntax::Posix);
+            }
             if path.contains(' ') { format!("\"{path}\"") } else { path }
         };
         Some(files.iter().map(quoted).collect::<Vec<_>>().join(" "))
@@ -2630,6 +2640,21 @@ fn clipboard_has_image() -> bool {
 #[cfg(not(windows))]
 fn clipboard_has_image() -> bool {
     false
+}
+
+fn shell_command(config: &Config) -> Option<ShellCommand> {
+    let configured = &config.shell;
+    configured
+        .program
+        .clone()
+        .map(|program| ShellCommand { program, args: configured.args.clone() })
+        .or_else(lytra_term_terminal::default_shell)
+}
+
+fn syntax(config: &Config) -> Syntax {
+    // Without a known shell the system starts the user's own.
+    let unknown = if cfg!(windows) { Syntax::PowerShell } else { Syntax::Posix };
+    shell_command(config).map_or(unknown, |shell| shell.syntax())
 }
 
 /// What a frame shows of one pane.
