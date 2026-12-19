@@ -139,6 +139,11 @@ fn after_clear_the_header_is_on_the_first_row() {
         assert_eq!(bash.snapshot.blocks[0].top, 0, "{:#?}", bash.rows());
     }
     bash.run("echo uno", 2);
-    bash.run("clear", 1);
-    assert_eq!(bash.snapshot.blocks[0].top, 0, "{:#?}", bash.rows());
+    bash.session.write(b"clear\r".to_vec());
+    // On macOS `clear` keeps the history, with its blocks, above the screen.
+    bash.wait(|bash| {
+        let blocks = &bash.snapshot.blocks;
+        blocks.last().is_some_and(|b| b.top == 0) && bash.waits_with(blocks.len())
+    });
+    assert!(!bash.rows().contains(&"uno".to_owned()), "{:#?}", bash.rows());
 }
