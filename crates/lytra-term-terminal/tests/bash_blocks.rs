@@ -10,7 +10,8 @@ use lytra_term_config::Theme;
 use lytra_term_core::{BlockStatus, CellSize, GridSize, ScreenSnapshot, SessionId};
 use lytra_term_terminal::{Session, SessionEvent, SessionObserver, ShellCommand, SpawnOptions};
 
-const GRID: GridSize = GridSize { cols: 100, rows: 30 };
+/// Wide: the path of the temporary folder is long on a Mac.
+const GRID: GridSize = GridSize { cols: 180, rows: 30 };
 
 #[derive(Debug)]
 struct Ignore;
@@ -133,7 +134,10 @@ const HOME: &str = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
 #[ignore = "starts a real Bash"]
 fn after_clear_the_header_is_on_the_first_row() {
     let mut bash = Bash::start(3, temp_folder("clear"));
-    assert_eq!(bash.snapshot.blocks[0].top, 0, "{:#?}", bash.rows());
+    // The Bash of macOS starts with a notice about zsh, above the header.
+    if !cfg!(target_os = "macos") {
+        assert_eq!(bash.snapshot.blocks[0].top, 0, "{:#?}", bash.rows());
+    }
     bash.run("echo uno", 2);
     bash.run("clear", 1);
     assert_eq!(bash.snapshot.blocks[0].top, 0, "{:#?}", bash.rows());
