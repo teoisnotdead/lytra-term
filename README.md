@@ -47,6 +47,18 @@ cargo r              # optimizado, recompila en ~2 s tras un cambio (perfil `fas
 cargo run --release  # el ejecutable final, con LTO: ~1 min tras cada cambio
 ```
 
+### Instalador (Windows)
+
+```sh
+cargo install cargo-packager --locked  # solo la primera vez
+cargo installer                        # compila y crea target/release/lytra-term_<versión>_x64-setup.exe
+```
+
+Instala en `%LOCALAPPDATA%\Lytra Term` sin pedir administrador, con acceso en el menú Inicio, y se quita desde
+"Aplicaciones instaladas". La configuración y el historial (`%APPDATA%\lytra-term`) no se tocan. Para actualizar,
+cierra Lytra Term y abre el instalador nuevo: si está abierta, el instalador avisa y, al aceptar, la
+cierra con todo lo que tenga en marcha.
+
 | Atajo | Acción |
 |---|---|
 | `Ctrl+Shift+T` | Nueva pestaña |

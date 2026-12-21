@@ -34,3 +34,18 @@ winresource = "0.1"
 
 [lints]
 workspace = true
+
+# The Windows installer: `cargo installer` (see .cargo/config.toml).
+[package.metadata.packager]
+product-name = "Lytra Term"
+identifier = "dev.lytra.term"
+publisher = "Lytra"
+before-packaging-command = "cargo build --release -p lytra-term"
+formats = ["nsis"]
+icons = ["../../assets/icon/lytra-term.ico"]
+
+[package.metadata.packager.nsis]
+# In %LOCALAPPDATA%\Lytra Term, without administrator rights.
+installer-mode = "currentUser"
+installer-icon = "../../assets/icon/lytra-term.ico"
+languages = ["Spanish", "English"]

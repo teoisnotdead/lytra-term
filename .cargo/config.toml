@@ -1,3 +1,6 @@
 [alias]
 # `cargo r`: run Lytra Term optimized, rebuilding in seconds (profile `fast`).
 r = "run --profile fast"
+# `cargo installer`: build the Windows installer, target/release/lytra-term_*-setup.exe.
+# Needs, once: `cargo install cargo-packager --locked`.
+installer = "packager --release --packages lytra-term"
