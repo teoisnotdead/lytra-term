@@ -367,6 +367,36 @@ pub struct Painted {
     pub anchors: Vec<(String, f32)>,
 }
 
+/// Where the blocks of a document ended up, so that the next frame skips those
+/// out of view: laying out thousands of lines takes longer than a frame.
+///
+/// It belongs to one [`Markdown`]: another text needs a new one. It starts
+/// over by itself when the width or the scale change.
+#[derive(Debug, Clone, Default)]
+pub struct Cache {
+    /// What the heights depend on: width, scale and where the blocks start.
+    key: [f32; 3],
+    /// The top of each block and the top of the next one.
+    blocks: Vec<(f32, f32)>,
+    anchors: Vec<(String, f32)>,
+}
+
+impl Cache {
+    /// Forgets what was laid out in another way, or of another text.
+    fn check(&mut self, key: [f32; 3], blocks: usize) {
+        if self.key != key || self.blocks.len() != blocks {
+            *self = Self { key, ..Self::default() };
+        }
+    }
+
+    /// The top of the block after `index`, if that one is known to be out of
+    /// view: from `top` to `bottom`.
+    fn skip(&self, index: usize, top: f32, bottom: f32) -> Option<f32> {
+        let &(start, next) = self.blocks.get(index)?;
+        (next < top || start > bottom).then_some(next)
+    }
+}
+
 /// One word (with the spaces after it) ready to place.
 struct Token<'a> {
     text: &'a str,
@@ -390,6 +420,22 @@ pub fn paint(
     scale: f32,
     title: Option<(&str, &str)>,
 ) -> Painted {
+    paint_cached(p, theme, md, area, scroll, scale, title, &mut Cache::default())
+}
+
+/// Like [`paint`], in much less time for a long document from the second
+/// frame on.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_cached(
+    p: &mut Painter<'_>,
+    theme: &Theme,
+    md: &Markdown,
+    area: Rect,
+    scroll: f32,
+    scale: f32,
+    title: Option<(&str, &str)>,
+    cache: &mut Cache,
+) -> Painted {
     let s = |v: f32| (v * scale).round();
     let room = (area.w - 2.0 * s(PAD)).min(s(MAX_WIDTH)).max(s(40.0));
     let left = area.x + s(PAD);
@@ -407,7 +453,17 @@ pub fn paint(
         y += (big.size * LINE_SPACING).round() + s(BLOCK_GAP);
     }
 
+    cache.check([room, scale, y], md.blocks.len());
+    let known = !cache.blocks.is_empty();
+    // Backgrounds and marks reach a little past their block.
+    let (view_top, view_bottom) = (scroll - s(BLOCK_GAP), scroll + area.h + s(BLOCK_GAP));
+
     for (i, block) in md.blocks.iter().enumerate() {
+        if let Some(next) = cache.skip(i, view_top, view_bottom) {
+            y = next;
+            continue;
+        }
+        let start = y;
         let quote_x = f32::from(block.quote) * s(QUOTE_INDENT);
         let list_x = f32::from(block.depth.saturating_sub(1)) * s(LIST_INDENT)
             + if block.depth > 0 { s(LIST_INDENT) } else { 0.0 };
@@ -427,7 +483,9 @@ pub fn paint(
                 if i > 0 {
                     y += s(8.0);
                 }
-                painted.anchors.push((slug(&Markdown::block_text(block)), y));
+                if !known {
+                    cache.anchors.push((slug(&Markdown::block_text(block)), y));
+                }
                 let style = TextStyle { font: FontKind::UiBold, size, ..base };
                 y = ctx.flow(p, &block.spans, style, x, y, width);
                 if *level <= 2 {
@@ -545,7 +603,11 @@ pub fn paint(
             }
         }
         y += gap_after;
+        if !known {
+            cache.blocks.push((start, y));
+        }
     }
+    painted.anchors.clone_from(&cache.anchors);
     painted.height = y + s(PAD);
     painted.links = ctx.links;
     painted
@@ -885,6 +947,21 @@ mod tests {
         let last = md.blocks.last().expect("a block");
         assert_eq!(Markdown::block_text(last), "[the logo]");
         assert!(last.spans.iter().all(|s| s.style.muted));
+    }
+
+    #[test]
+    fn only_what_is_out_of_view_is_skipped() {
+        let key = [600.0, 1.0, 20.0];
+        let mut cache = Cache { key, blocks: Vec::new(), anchors: Vec::new() };
+        assert_eq!(cache.skip(0, 100.0, 200.0), None, "nothing is known yet");
+        cache.blocks =
+            vec![(20.0, 60.0), (60.0, 110.0), (110.0, 190.0), (190.0, 260.0), (260.0, 300.0)];
+        let skipped: Vec<_> = (0..5).map(|i| cache.skip(i, 100.0, 200.0)).collect();
+        assert_eq!(skipped, [Some(60.0), None, None, None, Some(300.0)]);
+        cache.check(key, 5);
+        assert_eq!(cache.blocks.len(), 5, "the same: kept");
+        cache.check([500.0, 1.0, 20.0], 5);
+        assert!(cache.blocks.is_empty(), "narrower");
     }
 
     #[test]
