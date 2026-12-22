@@ -318,7 +318,11 @@ impl Session {
             }
             let ch = if cell.flags.contains(Flags::HIDDEN) { ' ' } else { cell.c };
             if let Some(slot) = out.get_mut(col, row) {
-                *slot = CellView { ch, fg, bg, style: style(cell.flags) };
+                let mut style = style(cell.flags);
+                // The mark after a character that asks for its emoji: ☺️.
+                let emoji = cell.zerowidth().is_some_and(|marks| marks.contains(&'\u{fe0f}'));
+                style.set(CellStyle::EMOJI, emoji);
+                *slot = CellView { ch, fg, bg, style };
             }
         }
 

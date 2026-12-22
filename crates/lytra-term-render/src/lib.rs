@@ -13,6 +13,7 @@
 
 mod atlas;
 mod cpu;
+mod emoji;
 mod font;
 mod glyph_cache;
 mod gpu;

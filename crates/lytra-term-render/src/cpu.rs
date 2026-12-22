@@ -11,6 +11,7 @@ use std::sync::Arc;
 use lytra_term_core::{PixelSize, Rgb};
 
 use crate::WindowTarget;
+use crate::font::Pixels;
 use crate::glyph_cache::GlyphCache;
 use crate::painter::DrawCmd;
 
@@ -82,14 +83,21 @@ impl CpuBackend {
                 }
                 DrawCmd::Glyph { x, y, id, color } => {
                     let glyph = cache.glyph(id);
-                    canvas.coverage(
-                        x as i32,
-                        y as i32,
-                        glyph.width as usize,
-                        glyph.height as usize,
-                        &glyph.coverage,
-                        color,
-                    );
+                    let (w, h) = (glyph.width as usize, glyph.height as usize);
+                    match &glyph.pixels {
+                        Pixels::Coverage(all) => {
+                            canvas.glyph(x as i32, y as i32, w, h, |gx, gy| {
+                                (color, all[gy * w + gx])
+                            });
+                        }
+                        Pixels::Color(all) => {
+                            canvas.glyph(x as i32, y as i32, w, h, |gx, gy| {
+                                let [r, g, b, a] =
+                                    [0, 1, 2, 3].map(|plane| all[(gy * 4 + plane) * w + gx]);
+                                (Rgb::new(r, g, b), a)
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -169,7 +177,16 @@ impl Canvas<'_> {
         }
     }
 
-    fn coverage(&mut self, x: i32, y: i32, w: usize, h: usize, coverage: &[u8], color: Rgb) {
+    /// Draws a glyph `w` by `h`; `pixel` tells the color and opacity of each
+    /// of its pixels.
+    fn glyph(
+        &mut self,
+        x: i32,
+        y: i32,
+        w: usize,
+        h: usize,
+        pixel: impl Fn(usize, usize) -> (Rgb, u8),
+    ) {
         for gy in 0..h {
             let row = y + gy as i32;
             if row < 0 || row as usize >= self.height {
@@ -180,7 +197,8 @@ impl Canvas<'_> {
                 if col < 0 || col as usize >= self.width {
                     continue;
                 }
-                let a = u32::from(coverage[gy * w + gx]);
+                let (color, a) = pixel(gx, gy);
+                let a = u32::from(a);
                 if a == 0 {
                     continue;
                 }

@@ -7,6 +7,7 @@
 
 use lytra_term_core::{CellSize, CellStyle, CursorShape, Rect, Rgb, ScreenSnapshot};
 
+use crate::emoji::EMOJI_VARIANT;
 use crate::font::{CellMetrics, FontKind, FontSystem, GlyphKey};
 use crate::glyph_cache::{GlyphCache, GlyphId};
 
@@ -139,13 +140,15 @@ impl Painter<'_> {
         let fits = self.measure(text, style) <= max_width;
 
         let mut pen = x;
-        for ch in text.chars() {
+        let mut chars = text.chars().peekable();
+        while let Some(ch) = chars.next() {
+            let variant = chars.peek() == Some(&EMOJI_VARIANT);
             let advance = self.fonts.advance(style.font, ch, style.size);
             if !fits && pen + advance + ellipsis_width > x + max_width {
-                self.glyph(pen, baseline, '…', style);
+                self.glyph(pen, baseline, '…', false, style);
                 return pen + ellipsis_width - x;
             }
-            self.glyph(pen, baseline, ch, style);
+            self.glyph(pen, baseline, ch, variant, style);
             pen += advance;
         }
         pen - x
@@ -164,8 +167,18 @@ impl Painter<'_> {
     ) {
         let (ascent, _) = self.fonts.line_metrics(style.font, style.size);
         let baseline = (y + ascent).round();
-        for (column, ch) in chars {
-            self.glyph(x + column as f32 * cell_w, baseline, ch, style);
+        let chars: Vec<(usize, char)> = chars.into_iter().collect();
+        for (i, &(column, ch)) in chars.iter().enumerate() {
+            let after = |n: usize| chars.get(i + n).map(|(_, ch)| *ch);
+            let variant = after(1) == Some(EMOJI_VARIANT);
+            let mut style = style;
+            // The mark takes no column here: the emoji has one, and the next
+            // when it is empty.
+            if self.fonts.in_color(ch, variant) && variant && !matches!(after(2), None | Some(' '))
+            {
+                style.size /= 2.0;
+            }
+            self.glyph(x + column as f32 * cell_w, baseline, ch, variant, style);
         }
     }
 
@@ -178,11 +191,14 @@ impl Painter<'_> {
         self.cmds.push(DrawCmd::Glyph { x: at.x.round(), y: at.y.round(), id, color });
     }
 
-    fn glyph(&mut self, pen_x: f32, baseline: f32, ch: char, style: TextStyle) {
-        if ch == ' ' {
+    /// `variant`: [`EMOJI_VARIANT`] comes after `ch`.
+    fn glyph(&mut self, pen_x: f32, baseline: f32, ch: char, variant: bool, style: TextStyle) {
+        if matches!(ch, ' ' | EMOJI_VARIANT | '\u{fe0e}' | '\u{200d}') {
             return;
         }
-        let key = GlyphKey::new(style.font, ch, style.size);
+        let in_color = self.fonts.in_color(ch, variant);
+        let font = if in_color { FontKind::Emoji } else { style.font };
+        let key = GlyphKey::new(font, ch, style.size);
         if let Some(id) = self.cache.get(key, self.fonts) {
             let glyph = self.cache.glyph(id);
             let x = pen_x.round() + glyph.left as f32;
@@ -246,7 +262,17 @@ impl Painter<'_> {
             } else {
                 FontKind::Mono
             };
-            self.glyph(x, y + m.baseline, cell.ch, TextStyle { font, size: px, color: fg });
+            let variant = cell.style.contains(CellStyle::EMOJI);
+            let wide = cell.style.contains(CellStyle::WIDE);
+            let mut size = px;
+            // An emoji in one column takes the next one too when it is empty.
+            if variant && !wide && self.fonts.in_color(cell.ch, variant) {
+                let next = screen.get(col + 1, row);
+                if !next.is_some_and(|next| matches!(next.ch, ' ' | '\0')) {
+                    size /= 2.0;
+                }
+            }
+            self.glyph(x, y + m.baseline, cell.ch, variant, TextStyle { font, size, color: fg });
         }
     }
 

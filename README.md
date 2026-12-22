@@ -11,6 +11,7 @@ webview.
 - [x] Diseño oscuro estilo Warp: barra de título propia con pestañas, iconos y botones; cursor de barra
 - [x] Pantalla "Starting PowerShell…" mientras arranca el shell (abajo, en la caja de entrada)
 - [x] Fuentes del sistema con respaldo para símbolos (✓, box drawing, CJK)
+- [x] Emojis a color, como los del panel de Windows (en macOS y en casi todo Linux, de momento, de un solo color)
 - [x] Fuente Hack incluida (la de Warp) a 13 px; cursor de la caja de entrada que parpadea como en Warp
 - [x] Pestañas (barra clicable, `+`), historial con rueda del ratón, selección y copiar/pegar
 - [x] Configuración TOML que se aplica al guardar, sin reiniciar; los errores se muestran en la ventana

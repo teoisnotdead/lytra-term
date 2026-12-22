@@ -11,11 +11,14 @@ lytra-term-core.workspace = true
 bytemuck.workspace = true
 dirs.workspace = true
 ab_glyph.workspace = true
+ab_glyph_rasterizer.workspace = true
 log.workspace = true
 pollster.workspace = true
 raw-window-handle.workspace = true
 softbuffer.workspace = true
 thiserror.workspace = true
+ttf-parser.workspace = true
+unicode-width.workspace = true
 wgpu.workspace = true
 
 [lints]

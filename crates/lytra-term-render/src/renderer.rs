@@ -131,6 +131,7 @@ impl Renderer {
             cache: &mut self.cache,
             cmds: &mut self.cmds,
         });
+        self.fonts.end_frame();
         match &mut self.backend {
             Backend::Cpu(cpu) => cpu.draw(clear, &self.cmds, &self.cache),
             Backend::Gpu(gpu) => gpu.draw(clear, &self.cmds, &self.cache),

@@ -12,6 +12,8 @@ bitflags! {
         const STRIKEOUT = 1 << 3;
         /// First half of a double-width character (CJK, emoji).
         const WIDE = 1 << 4;
+        /// A character that can be text or an emoji, asked for as an emoji.
+        const EMOJI = 1 << 5;
     }
 }
 
@@ -118,12 +120,18 @@ impl ScreenSnapshot {
         self.cells.iter().all(|cell| cell.ch == ' ' || cell.ch == '\0')
     }
 
+    pub fn get(&self, col: u16, row: u16) -> Option<&CellView> {
+        self.cells.get(self.index(col, row)?)
+    }
+
     pub fn get_mut(&mut self, col: u16, row: u16) -> Option<&mut CellView> {
-        if col >= self.size.cols || row >= self.size.rows {
-            return None;
-        }
-        let index = usize::from(row) * usize::from(self.size.cols) + usize::from(col);
+        let index = self.index(col, row)?;
         self.cells.get_mut(index)
+    }
+
+    fn index(&self, col: u16, row: u16) -> Option<usize> {
+        let inside = col < self.size.cols && row < self.size.rows;
+        inside.then(|| usize::from(row) * usize::from(self.size.cols) + usize::from(col))
     }
 
     /// Writes `text` starting at `(col, row)`, clipping at the right edge.

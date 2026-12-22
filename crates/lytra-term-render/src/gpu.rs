@@ -11,6 +11,7 @@ use wgpu::util::DeviceExt;
 
 use crate::WindowTarget;
 use crate::atlas::ShelfPacker;
+use crate::font::Pixels;
 use crate::glyph_cache::{GlyphCache, GlyphId};
 use crate::painter::DrawCmd;
 
@@ -19,6 +20,7 @@ const INITIAL_INSTANCES: usize = 4096;
 
 const KIND_RECT: u32 = 0;
 const KIND_GLYPH: u32 = 1;
+const KIND_COLOR_GLYPH: u32 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GpuError {
@@ -299,11 +301,15 @@ impl GpuBackend {
                 DrawCmd::Glyph { x, y, id, color } => {
                     let uv = self.upload(id, cache)?;
                     let glyph = cache.glyph(id);
+                    let kind = match glyph.pixels {
+                        Pixels::Coverage(_) => KIND_GLYPH,
+                        Pixels::Color(_) => KIND_COLOR_GLYPH,
+                    };
                     Instance {
                         rect: [x, y, glyph.width as f32, glyph.height as f32],
                         uv,
                         color: color.to_f32(1.0),
-                        kind: KIND_GLYPH,
+                        kind,
                         radius: 0.0,
                         _pad: [0; 2],
                     }
@@ -314,13 +320,18 @@ impl GpuBackend {
         Ok(())
     }
 
-    /// Atlas UVs of a glyph, uploading its bitmap on first use.
+    /// Atlas UVs of a glyph, uploading its bitmap on first use. Of one with
+    /// colors, those of its reds: the rest follow to the right.
     fn upload(&mut self, id: GlyphId, cache: &GlyphCache) -> Result<[f32; 4], AtlasFull> {
         if let Some(uv) = self.uploaded.get(&id) {
             return Ok(*uv);
         }
         let glyph = cache.glyph(id);
-        let region = self.packer.allocate(glyph.width, glyph.height).ok_or(AtlasFull)?;
+        let (stored_width, pixels) = match &glyph.pixels {
+            Pixels::Coverage(pixels) => (glyph.width, pixels),
+            Pixels::Color(pixels) => (4 * glyph.width, pixels),
+        };
+        let region = self.packer.allocate(stored_width, glyph.height).ok_or(AtlasFull)?;
         self.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.atlas_texture,
@@ -328,19 +339,19 @@ impl GpuBackend {
                 origin: wgpu::Origin3d { x: region.x, y: region.y, z: 0 },
                 aspect: wgpu::TextureAspect::All,
             },
-            &glyph.coverage,
+            pixels,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(glyph.width),
+                bytes_per_row: Some(stored_width),
                 rows_per_image: Some(glyph.height),
             },
-            wgpu::Extent3d { width: glyph.width, height: glyph.height, depth_or_array_layers: 1 },
+            wgpu::Extent3d { width: stored_width, height: glyph.height, depth_or_array_layers: 1 },
         );
         let atlas = self.packer.size() as f32;
         let uv = [
             region.x as f32 / atlas,
             region.y as f32 / atlas,
-            (region.x + region.width) as f32 / atlas,
+            (region.x + glyph.width) as f32 / atlas,
             (region.y + region.height) as f32 / atlas,
         ];
         self.uploaded.insert(id, uv);

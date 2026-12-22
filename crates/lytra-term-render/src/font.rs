@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 use ab_glyph::{Font as _, FontVec, ScaleFont as _};
 
+use crate::emoji::{EMOJI_VARIANT, EmojiFont, is_emoji};
+
 /// Monospace families tried, in order, when the configured one is missing.
 const DEFAULT_MONO_FAMILIES: &[&str] = &[
     BUNDLED_FAMILY,
@@ -68,6 +70,10 @@ const ALIASES: &[(&str, &str, Option<&str>)] = &[
     ("segoeui", "segoeui", Some("seguisb")),
 ];
 
+/// Fonts with emojis in color, by file stem. Those made of pictures instead of
+/// shapes (Apple's, some versions of Noto's) are left out by [`EmojiFont`].
+const EMOJI_STEMS: &[&str] = &["seguiemj", "notocoloremoji", "notocoloremojiregular"];
+
 /// Which font a piece of text is drawn with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FontKind {
@@ -81,6 +87,8 @@ pub enum FontKind {
     UiItalic,
     /// Icon font (Segoe Fluent Icons / MDL2 Assets on Windows).
     Icon,
+    /// Emojis in color. The painter picks it by itself.
+    Emoji,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -134,16 +142,32 @@ impl GlyphKey {
     }
 }
 
-/// A rasterized glyph: 8-bit coverage, positioned relative to the pen
-/// position on the baseline.
+/// What a glyph is made of, 8 bits per value, row by row.
 #[derive(Debug, Clone)]
+pub(crate) enum Pixels {
+    /// How much of each pixel takes the color of the text.
+    Coverage(Vec<u8>),
+    /// Its own colors: each row has all its reds, then its greens, blues and
+    /// alphas, so that it is like four gray pictures side by side.
+    Color(Vec<u8>),
+}
+
+impl Default for Pixels {
+    fn default() -> Self {
+        Self::Coverage(Vec::new())
+    }
+}
+
+/// A rasterized glyph, positioned relative to the pen position on the
+/// baseline.
+#[derive(Debug, Clone, Default)]
 pub(crate) struct RasterGlyph {
     pub width: u32,
     pub height: u32,
     pub left: i32,
     /// Offset from the baseline to the top row (negative = above).
     pub top: i32,
-    pub coverage: Vec<u8>,
+    pub pixels: Pixels,
 }
 
 /// Where a glyph comes from.
@@ -173,6 +197,7 @@ pub(crate) struct FontSystem {
     ui_bold: Option<Font>,
     ui_italic: Option<Font>,
     icon: Option<Font>,
+    emoji: EmojiFont,
     fallbacks: Vec<LazyFont>,
     /// Where the fonts of [`CJK_STEMS`] start in `fallbacks`.
     first_cjk: usize,
@@ -220,6 +245,7 @@ impl FontSystem {
             ui_bold,
             ui_italic,
             icon,
+            emoji: EmojiFont::new(EMOJI_STEMS.iter().find_map(|stem| index.find_stem(stem))),
             fallbacks,
             first_cjk,
             mono_px: px,
@@ -246,17 +272,47 @@ impl FontSystem {
     }
 
     pub(crate) fn advance(&mut self, kind: FontKind, ch: char, px: f32) -> f32 {
+        // The mark that asks for an emoji takes the second of its two columns,
+        // and the one that joins several takes none.
+        match ch {
+            EMOJI_VARIANT => return self.mono.advance('0', px),
+            '\u{200d}' | '\u{fe0e}' => return 0.0,
+            _ => {}
+        }
+        if is_emoji(ch) && self.emoji.has(ch) {
+            return self.emoji_width(px);
+        }
         self.font_for(kind, ch).advance(ch, px)
     }
 
+    /// Whether `ch` is drawn in color. `variant`: it has [`EMOJI_VARIANT`]
+    /// after it.
+    pub(crate) fn in_color(&mut self, ch: char, variant: bool) -> bool {
+        (variant || is_emoji(ch)) && self.emoji.has(ch)
+    }
+
+    /// Two columns, as in the terminal.
+    fn emoji_width(&self, px: f32) -> f32 {
+        2.0 * self.mono.advance('0', px)
+    }
+
+    /// The frame is done: lets go of what only new glyphs need.
+    pub(crate) fn end_frame(&mut self) {
+        self.emoji.release();
+    }
+
     pub(crate) fn rasterize(&mut self, key: GlyphKey) -> RasterGlyph {
+        if key.font == FontKind::Emoji {
+            let room = self.emoji_width(key.px());
+            return self.emoji.rasterize(key.ch, key.px(), room).unwrap_or_default();
+        }
         self.font_for(key.font, key.ch).rasterize(key.ch, key.px())
     }
 
     /// The preferred font for a kind, ignoring glyph coverage.
     fn primary(&self, kind: FontKind) -> &Font {
         match kind {
-            FontKind::Mono | FontKind::Icon => &self.mono,
+            FontKind::Mono | FontKind::Icon | FontKind::Emoji => &self.mono,
             FontKind::MonoBold => self.mono_bold.as_ref().unwrap_or(&self.mono),
             FontKind::Ui => self.ui.as_ref().unwrap_or(&self.mono),
             FontKind::UiBold => self.ui_bold.as_ref().or(self.ui.as_ref()).unwrap_or(&self.mono),
@@ -269,7 +325,7 @@ impl FontSystem {
     /// The first font, in preference order, that has a glyph for `ch`.
     fn font_for(&mut self, kind: FontKind, ch: char) -> &Font {
         let order: &[Slot] = match kind {
-            FontKind::Mono => &[Slot::Mono],
+            FontKind::Mono | FontKind::Emoji => &[Slot::Mono],
             FontKind::MonoBold => &[Slot::MonoBold, Slot::Mono],
             FontKind::Ui => &[Slot::Ui, Slot::Mono],
             FontKind::UiBold => &[Slot::UiBold, Slot::Ui, Slot::Mono],
@@ -315,7 +371,7 @@ impl FontSystem {
 
 /// Chinese, Japanese and Korean: letters, their punctuation and the wide and
 /// narrow forms.
-fn is_cjk(ch: char) -> bool {
+pub(crate) fn is_cjk(ch: char) -> bool {
     matches!(u32::from(ch),
         0x1100..=0x11ff // Hangul letters
         | 0x2e80..=0xa4cf // radicals, punctuation, kana, bopomofo, Han
@@ -398,7 +454,7 @@ impl Font {
             .glyph_id(ch)
             .with_scale_and_position(self.scale(px), ab_glyph::point(0.0, 0.0));
         let Some(outline) = self.face.outline_glyph(glyph) else {
-            return RasterGlyph { width: 0, height: 0, left: 0, top: 0, coverage: Vec::new() };
+            return RasterGlyph::default();
         };
         let bounds = outline.px_bounds();
         let (width, height) = (bounds.width() as u32, bounds.height() as u32);
@@ -408,7 +464,13 @@ impl Font {
                 *px = (c.clamp(0.0, 1.0) * 255.0).round() as u8;
             }
         });
-        RasterGlyph { width, height, left: bounds.min.x as i32, top: bounds.min.y as i32, coverage }
+        RasterGlyph {
+            width,
+            height,
+            left: bounds.min.x as i32,
+            top: bounds.min.y as i32,
+            pixels: Pixels::Coverage(coverage),
+        }
     }
 }
 

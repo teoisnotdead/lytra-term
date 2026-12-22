@@ -96,6 +96,10 @@ Conclusiones:
   `ab_glyph` solo guarda los bytes del archivo y decodifica cada glifo la primera vez que se usa (~0,4 MB).
 - Las fuentes de chino, japonés y coreano ocupan hasta 20 MB cada una: solo las carga un carácter de esas
   escrituras (`CJK_STEMS`).
+- Los emojis a color (`emoji.rs`) se pintan desde la tabla `COLR` de la fuente: formas con degradados, unos 0,5 ms
+  cada uno. La fuente de Windows ocupa 13 MB, así que se lee cuando sale un emoji nuevo y se suelta al acabar el
+  frame. Las fuentes hechas de imágenes (Apple, Noto en muchos Linux) no están soportadas. Las combinaciones (tonos
+  de piel, familias) se ven como emojis separados.
 - La GPU queda como opción (`[renderer] backend = "gpu"`) para pantallas 4K o de alta frecuencia; si falla al
   iniciar, se vuelve automáticamente a CPU. Forzar API gráfica: `WGPU_BACKEND=dx12|vulkan|gl`.
 

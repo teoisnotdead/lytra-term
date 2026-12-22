@@ -18,6 +18,9 @@ lytra-term-render = { path = "crates/lytra-term-render" }
 
 # External crates
 ab_glyph = "0.2"
+# These two are already in ab_glyph; used to paint emojis in color.
+ab_glyph_rasterizer = "0.1"
+ttf-parser = { version = "0.25", features = ["variable-fonts"] }
 alacritty_terminal = { version = "0.26", default-features = false }
 anyhow = "1"
 # Already in arboard; used to ask whether there is an image to paste.

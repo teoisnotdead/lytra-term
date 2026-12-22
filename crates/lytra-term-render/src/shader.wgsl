@@ -2,6 +2,8 @@
 //
 // kind 0: rectangle filled with `color`, optionally with rounded corners.
 // kind 1: glyph: `color` modulated by the coverage stored in the atlas.
+// kind 2: glyph with its own colors: the atlas has its red, green, blue and
+//         alpha side by side, and `uv` covers the first of them.
 
 struct Globals {
     screen_size: vec2<f32>,
@@ -20,6 +22,7 @@ struct VertexOut {
     @location(3) local: vec2<f32>,
     @location(4) @interpolate(flat) size: vec2<f32>,
     @location(5) @interpolate(flat) radius: f32,
+    @location(6) @interpolate(flat) plane: f32,
 };
 
 @vertex
@@ -47,6 +50,7 @@ fn vs_main(
     out.local = corner * rect.zw;
     out.size = rect.zw;
     out.radius = radius;
+    out.plane = uv.z - uv.x;
     return out;
 }
 
@@ -54,6 +58,13 @@ fn vs_main(
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     // Sample unconditionally (uniform control flow), then pick.
     let coverage = textureSampleLevel(atlas, atlas_sampler, in.uv, 0.0).r;
+    let next = vec2<f32>(in.plane, 0.0);
+    let green = textureSampleLevel(atlas, atlas_sampler, in.uv + next, 0.0).r;
+    let blue = textureSampleLevel(atlas, atlas_sampler, in.uv + 2.0 * next, 0.0).r;
+    let opacity = textureSampleLevel(atlas, atlas_sampler, in.uv + 3.0 * next, 0.0).r;
+    if in.kind == 2u {
+        return vec4<f32>(coverage, green, blue, opacity);
+    }
 
     // Rounded-box signed distance, turned into 1px of anti-aliasing.
     let r = min(in.radius, min(in.size.x, in.size.y) * 0.5);
