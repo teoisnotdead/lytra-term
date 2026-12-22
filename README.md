@@ -48,7 +48,7 @@ webview.
 ### Después (cuando no quede nada pendiente arriba)
 
 - [x] Configuración: se queda en TOML, que admite comentarios que explican cada opción; para no tener que tocarlo están los ajustes, y lo explicará la documentación
-- [ ] Documentación en HTML de la terminal, como la de cualquier programa
+- [x] Documentación, como la de cualquier programa: en [`docs/site`](docs/site), hecha con Astro Starlight, en inglés y español. Va dentro del programa: "Documentation", en los ajustes, la abre en el navegador sin internet (falta publicarla en la web)
 - [ ] Instalación explicada para cada sistema (Windows, macOS, Linux), con un comando: `curl`, `brew`, `winget`… Antes hay que publicar versiones descargables, también para macOS y Linux
 
 ## Uso
@@ -62,7 +62,7 @@ cargo run --release  # el ejecutable final, con LTO: ~1 min tras cada cambio
 
 ```sh
 cargo install cargo-packager --locked  # solo la primera vez
-cargo installer                        # compila y crea target/release/lytra-term_<versión>_x64-setup.exe
+cargo installer                        # compila (también la documentación) y crea target/release/lytra-term_<versión>_x64-setup.exe
 ```
 
 Instala en `%LOCALAPPDATA%\Lytra Term` sin pedir administrador, con acceso en el menú Inicio, y se quita desde
@@ -111,8 +111,25 @@ cargo clippy --workspace --all-targets -- -D warnings   # lint (sin warnings)
 cargo fmt --all                                         # formato
 ```
 
+La documentación para quien usa la terminal está en [`docs/site`](docs/site) y necesita Node 22.23 o posterior y pnpm:
+
+```sh
+cd docs/site
+pnpm install
+pnpm dev      # http://localhost:4321, se actualiza al guardar
+pnpm build    # el sitio, en docs/site/dist
+```
+
+El programa lleva dentro lo que haya en `docs/site/dist` al compilarlo, y lo sirve en `http://127.0.0.1:47750` al
+pulsar "Documentation" en los ajustes. Sin compilar la documentación también funciona, pero sin ese botón; el
+instalador la compila siempre, así que necesita pnpm.
+
+Cada página es un archivo de `src/content/docs` (inglés) y otro con el mismo nombre en `src/content/docs/es`
+(español). Un test avisa si a la de configuración le falta una opción o tiene mal su valor por defecto, en
+cualquiera de los dos idiomas; las muestras de los temas salen de los colores del código.
+
 La arquitectura y las decisiones de diseño están en [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 Convenciones: código y comentarios en inglés; `unsafe` prohibido a nivel de workspace; errores con
 `thiserror` en librerías y `anyhow` en la app; la lógica pura lleva tests unitarios.
 
-Requisitos: Rust estable (≥ 1.88). Nada más: sin variables de entorno ni claves.
+Requisitos: Rust estable (≥ 1.88). Nada más para la terminal: sin variables de entorno ni claves.

@@ -9,6 +9,7 @@ mod buffer;
 mod chrome;
 mod complete;
 mod dialog;
+mod docs;
 mod editor;
 mod file_search;
 mod files;

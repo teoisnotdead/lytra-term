@@ -30,7 +30,10 @@ const STEPPER_WIDTH: f32 = 138.0;
 const SWITCH_WIDTH: f32 = 40.0;
 const SWITCH_HEIGHT: f32 = 22.0;
 const FILE_BUTTON_WIDTH: f32 = 140.0;
+const DOCS_WIDTH: f32 = 124.0;
 const RESET_ALL_WIDTH: f32 = 84.0;
+/// What the title takes; the buttons go below it if there is no room left.
+const TITLE_WIDTH: f32 = 100.0;
 /// Between a control and the arrow that resets it.
 const RESET_GAP: f32 = 4.0;
 const CARD_WIDTH: f32 = 152.0;
@@ -56,6 +59,8 @@ pub struct Catalog {
     pub fonts: Vec<String>,
     pub shells: Vec<InstalledShell>,
     pub default_shell: Option<ShellCommand>,
+    /// Whether there is documentation to open.
+    pub docs: bool,
 }
 
 /// What the page shows, besides the catalog.
@@ -118,6 +123,8 @@ enum Control {
 pub enum Hit {
     /// The button that opens the config file.
     OpenFile,
+    /// The button that opens the documentation.
+    OpenDocs,
     /// The button that resets every setting.
     ResetAll,
     /// The arrow that resets the setting of a row.
@@ -143,6 +150,8 @@ pub enum Hit {
 pub enum Outcome {
     Change(Setting),
     OpenFile,
+    /// The documentation, in the browser.
+    OpenDocs,
     /// Every setting back to its default, once the person agrees.
     ResetAll,
     /// A new theme, a copy of the one in use.
@@ -190,6 +199,8 @@ struct RowRects {
 pub struct Layout {
     title: Rect,
     file_button: Rect,
+    /// Only when this build has the documentation.
+    docs_button: Option<Rect>,
     /// Only when there is something to reset.
     reset_all: Option<Rect>,
     rows: Vec<RowRects>,
@@ -539,13 +550,31 @@ impl SettingsPage {
         let start = area.y + s(MARGIN) - self.scroll;
         let right = x + width;
 
-        let title = Rect::new(x, start, width, s(TITLE_HEIGHT));
-        let button_w = s(FILE_BUTTON_WIDTH).min(width / 2.0);
-        let file_button = Rect::new(right - button_w, start, button_w, s(CONTROL_HEIGHT));
-        let reset_all = self.resets().next().map(|_| {
-            let w = s(RESET_ALL_WIDTH).min(width / 4.0);
-            Rect { x: file_button.x - s(CARD_GAP) - w, w, ..file_button }
-        });
+        let mut title = Rect::new(x, start, width, s(TITLE_HEIGHT));
+        // From right to left, narrower if they do not fit.
+        let docs = self.catalog.docs.then_some(DOCS_WIDTH);
+        let reset = self.resets().next().map(|_| RESET_ALL_WIDTH);
+        let total: f32 = [Some(FILE_BUTTON_WIDTH), docs, reset]
+            .into_iter()
+            .flatten()
+            .map(|w| s(w) + s(CARD_GAP))
+            .sum();
+        let mut top = start;
+        if s(TITLE_WIDTH) + total > width {
+            top += title.h;
+            title.h += s(CONTROL_HEIGHT);
+        }
+        let fit = (width / total).min(1.0);
+        let mut end = right;
+        let mut place = |w: f32| {
+            let w = (s(w) * fit).floor();
+            let rect = Rect::new(end - w, top, w, s(CONTROL_HEIGHT));
+            end = rect.x - (s(CARD_GAP) * fit).floor();
+            rect
+        };
+        let file_button = place(FILE_BUTTON_WIDTH);
+        let docs_button = docs.map(&mut place);
+        let reset_all = reset.map(&mut place);
 
         let mut y = start + title.h;
         let mut rows = Vec::with_capacity(self.rows.len());
@@ -595,7 +624,7 @@ impl SettingsPage {
             let button = rows.get(list.row)?.control;
             Some(place_list(button, self.options().len(), area, scale))
         });
-        Layout { title, file_button, reset_all, rows, total, list }
+        Layout { title, file_button, docs_button, reset_all, rows, total, list }
     }
 
     /// Where option `index` of the open list is, if it is in view.
@@ -626,6 +655,9 @@ impl SettingsPage {
         }
         if layout.file_button.contains(x, y) {
             return Some(Hit::OpenFile);
+        }
+        if layout.docs_button.is_some_and(|rect| rect.contains(x, y)) {
+            return Some(Hit::OpenDocs);
         }
         if layout.reset_all.is_some_and(|rect| rect.contains(x, y)) {
             return Some(Hit::ResetAll);
@@ -693,6 +725,7 @@ impl SettingsPage {
         }
         match pressed {
             Hit::OpenFile => Some(Outcome::OpenFile),
+            Hit::OpenDocs => Some(Outcome::OpenDocs),
             Hit::ResetAll => Some(Outcome::ResetAll),
             Hit::Reset(row) => self.reset(row),
             Hit::Card(row, card) => self.pick_card(row, card),
@@ -898,6 +931,10 @@ impl SettingsPage {
         button(p, theme, layout.file_button, scale, self.hover == Some(Hit::OpenFile));
         let style = text(12.5, theme.foreground);
         centered_text(p, layout.file_button, "Open config.toml", style);
+        if let Some(rect) = layout.docs_button {
+            button(p, theme, rect, scale, self.hover == Some(Hit::OpenDocs));
+            centered_text(p, rect, "Documentation", style);
+        }
         if let Some(rect) = layout.reset_all {
             button(p, theme, rect, scale, self.hover == Some(Hit::ResetAll));
             centered_text(p, rect, "Reset all", style);
@@ -1222,6 +1259,7 @@ mod tests {
                 shell("Git Bash", "C:/Program Files/Git/bin/bash.exe"),
             ],
             default_shell: Some(ShellCommand::new("C:/PowerShell/7/pwsh.exe", Vec::new())),
+            docs: true,
         }
     }
 
@@ -1465,6 +1503,33 @@ mod tests {
         let low = Rect { h: 160.0, ..AREA };
         let (rect, shown) = place_list(button(60.0), 20, low, 1.0);
         assert!(shown < LIST_ROWS && rect.y + rect.h <= low.y + low.h, "{rect:?}");
+    }
+
+    #[test]
+    fn the_documentation_opens_if_there_is_one() {
+        let mut page = page(&Config::default());
+        let button = page.layout(AREA, 1.0).docs_button.expect("shown");
+        assert_eq!(click(&mut page, button), Some(Outcome::OpenDocs));
+        page.catalog.docs = false;
+        assert!(page.layout(AREA, 1.0).docs_button.is_none());
+        assert_eq!(click(&mut page, button), None);
+    }
+
+    #[test]
+    fn the_buttons_go_below_the_title_without_room() {
+        let mut config = Config::default();
+        config.window.inactive_dim = 50;
+        let page = page(&config);
+        for w in [250.0, 400.0, 500.0, 1000.0] {
+            let layout = page.layout(Rect { w, ..AREA }, 1.0);
+            let (file, docs) = (layout.file_button, layout.docs_button.expect("shown"));
+            let reset = layout.reset_all.expect("shown");
+            assert!(reset.x + reset.w < docs.x && docs.x + docs.w < file.x, "{w}");
+            let below = reset.x < layout.title.x + TITLE_WIDTH;
+            assert!(reset.x >= layout.title.x && (file.y > AREA.y + MARGIN) >= below, "{w}");
+            let first = layout.rows[0].heading.expect("a heading");
+            assert!(file.y + file.h <= first.y + 1.0, "{w}");
+        }
     }
 
     #[test]

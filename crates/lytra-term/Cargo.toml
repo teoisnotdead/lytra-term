@@ -41,7 +41,8 @@ workspace = true
 product-name = "Lytra Term"
 identifier = "dev.lytra.term"
 publisher = "Lytra"
-before-packaging-command = "cargo build --release -p lytra-term"
+# From this folder. The app carries the documentation inside.
+before-packaging-command = "pnpm --dir ../../docs/site install --frozen-lockfile && pnpm --dir ../../docs/site build && cargo build --release -p lytra-term"
 formats = ["nsis"]
 icons = ["../../assets/icon/lytra-term.ico"]
 

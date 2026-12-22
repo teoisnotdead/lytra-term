@@ -1829,6 +1829,7 @@ impl App {
                 fonts: lytra_term_render::mono_families(),
                 shells: lytra_term_terminal::installed_shells(),
                 default_shell: lytra_term_terminal::default_shell(),
+                docs: crate::docs::available(),
             });
         }
         self.tabs.open_page();
@@ -1879,6 +1880,12 @@ impl App {
     fn on_settings(&mut self, outcome: Option<Outcome>) {
         match outcome {
             Some(Outcome::OpenFile) => crate::settings::open(),
+            Some(Outcome::OpenDocs) => {
+                if let Err(err) = crate::docs::open() {
+                    log::warn!("documentation: {err}");
+                    self.files_notice = Some(("Documentation not opened", err.to_string()));
+                }
+            }
             Some(Outcome::Change(setting)) => {
                 self.change_settings(&[setting]);
             }
