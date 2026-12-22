@@ -161,6 +161,22 @@ pub fn pencil(p: &mut Painter<'_>, rect: Rect, size: f32, color: Rgb) {
     line(p, &g, (8.6, 4.6), (11.4, 7.4), color);
 }
 
+/// An arrow going back around: a setting returns to its default.
+pub fn reset(p: &mut Painter<'_>, rect: Rect, size: f32, color: Rgb) {
+    let g = Grid::new(rect, size);
+    // From the left, under and over to the top left, in short lines.
+    let at = |i: i32| {
+        let angle = (180.0 - 318.0 * i as f32 / 20.0).to_radians();
+        (8.0 + 6.0 * angle.cos(), 8.0 + 6.0 * angle.sin())
+    };
+    for i in 0..20 {
+        line(p, &g, at(i), at(i + 1), color);
+    }
+    line(p, &g, at(20), (2.0, 5.5), color);
+    line(p, &g, (2.0, 2.0), (2.0, 5.5), color);
+    line(p, &g, (2.0, 5.5), (5.5, 5.5), color);
+}
+
 /// An arrow pointing up, or down when not `up`: for key hints.
 pub fn arrow(p: &mut Painter<'_>, rect: Rect, size: f32, up: bool, color: Rgb) {
     let g = Grid::new(rect, size);

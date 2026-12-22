@@ -546,7 +546,7 @@ mod tests {
             found[BUILTIN_THEMES.len()..],
             [("my-theme".to_owned(), theme.clone()), ("my-theme-2".to_owned(), Theme::default())]
         );
-        let picked = Config::change(&config, &Setting::Theme("my-theme".into())).expect("valid");
+        let picked = Config::change(&config, &[Setting::Theme("my-theme".into())]).expect("valid");
         assert_eq!(picked.theme, theme);
     }
 

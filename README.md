@@ -15,10 +15,10 @@ webview.
 - [x] Fuente Hack incluida (la de Warp) a 13 px; cursor de la caja de entrada que parpadea como en Warp
 - [x] Pestañas (barra clicable, `+`), historial con rueda del ratón, selección y copiar/pegar
 - [x] Configuración TOML que se aplica al guardar, sin reiniciar; los errores se muestran en la ventana
-- [x] Ajustes en una pestaña (engranaje o `Ctrl+,`): tema, fuente, terminal (las que haya instaladas), carpeta inicial, historial, tamaño de la ventana… Cada cambio se aplica al momento y se escribe en `config.toml` sin tocar el resto del archivo, que se puede seguir editando a mano
+- [x] Ajustes en una pestaña (engranaje o `Ctrl+,`): tema, fuente, terminal (las que haya instaladas), carpeta inicial, historial, tamaño de la ventana… Cada cambio se aplica al momento y se escribe en `config.toml` sin tocar el resto del archivo, que se puede seguir editando a mano. Una flecha ↺ marca lo que no está en su valor por defecto y lo devuelve a él (`Supr` con el teclado); "Reset all" lo hace con todo
 - [x] Temas como archivos en `%APPDATA%\lytra-term\themes\` (`dark`, `lytra`, `light` y `ember` incluidos). "New theme", en los ajustes, hace una copia del que usas y la abre junto a la terminal: al guardar se ven los colores nuevos. El lápiz de su tarjeta la vuelve a abrir
 - [x] Fondo transparente: "Background opacity", en los ajustes, deja ver lo que hay detrás de la ventana; el texto sigue nítido. Con el dibujo por CPU (el normal). Probado en Windows; en macOS y Linux (en X11, con un compositor) compila, pero falta verlo en una pantalla
-- [x] Paneles divididos: cada uno con su shell y su caja de entrada; clic o `Alt+flechas` para cambiar, arrastrar la línea para redimensionar. Los que no usas se ven algo más apagados; cuánto, en los ajustes ("Dim inactive panes")
+- [x] Paneles divididos: cada uno con su shell y su caja de entrada; clic o `Alt+flechas` para cambiar, arrastrar la línea para redimensionar. Los que no usas se ven algo más apagados; cuánto, en los ajustes ("Darken inactive panes")
 - [x] Clics, arrastre y rueda del ratón para los programas que los piden (Claude Code, lazygit, vim); con `Shift` se selecciona texto como siempre
 - [x] Avisos: cuando Claude Code termina o pide algo (o un programa hace sonar la campana) y no lo estás mirando, su pestaña muestra un punto y el icono de la barra de tareas parpadea
 - [x] Buscar en la terminal con `Ctrl+F`: en pantalla y en todo el historial, sin distinguir mayúsculas, con los resultados resaltados
@@ -47,7 +47,7 @@ webview.
 
 ### Después (cuando no quede nada pendiente arriba)
 
-- [ ] Decidir si la configuración pasa de TOML a JSON: hoy cuesta saber cómo añadir una opción
+- [x] Configuración: se queda en TOML, que admite comentarios que explican cada opción; para no tener que tocarlo están los ajustes, y lo explicará la documentación
 - [ ] Documentación en HTML de la terminal, como la de cualquier programa
 - [ ] Instalación explicada para cada sistema (Windows, macOS, Linux), con un comando: `curl`, `brew`, `winget`… Antes hay que publicar versiones descargables, también para macOS y Linux
 
@@ -94,7 +94,7 @@ También añade al menú del Explorador "Abrir Lytra Term en una pestaña nueva"
 | `Ctrl+F` | Buscar en la salida del panel. `Enter` / `↑` va al resultado anterior (hacia arriba), `Shift+Enter` / `↓` al siguiente, `Esc` cierra. En programas a pantalla completa (vim, less) la tecla es del programa |
 | `Ctrl+Shift+F` | Buscar en los archivos de la carpeta. `↑` / `↓` eligen un resultado, `Enter` lo abre, `Esc` vuelve a la terminal |
 | `Ctrl+Shift+B` o el botón de arriba a la izquierda | Mostrar u ocultar el explorador de archivos |
-| `Ctrl+,` o el engranaje de la barra | Abrir los ajustes. Con el teclado: `↑` / `↓` eligen una opción, `←` / `→` la cambian, `Enter` abre su lista |
+| `Ctrl+,` o el engranaje de la barra | Abrir los ajustes. Con el teclado: `↑` / `↓` eligen una opción, `←` / `→` la cambian, `Enter` abre su lista, `Supr` la devuelve a su valor por defecto |
 | `↑` / `↓` (caja de entrada) | Abrir el historial (filtrado por lo escrito) y moverse; `Enter` lo pone en la línea |
 | `Tab` / `Shift+Tab` | Aceptar la sugerencia en gris; si no hay, completar la palabra. Con la lista abierta, siguiente / anterior |
 | `→` o `Fin` al final de la línea | Aceptar la sugerencia en gris (igual que `Tab`) |

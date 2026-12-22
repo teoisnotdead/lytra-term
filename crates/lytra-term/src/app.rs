@@ -295,6 +295,15 @@ enum Closing {
     Window,
 }
 
+/// What the question in the middle of the window is about.
+#[derive(Debug, Clone)]
+enum Question {
+    /// Closing something, and at which stage.
+    Close(Closing, Stage),
+    /// Every setting back to its default.
+    ResetSettings,
+}
+
 /// What is checked before closing; each stage may ask.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
@@ -400,9 +409,8 @@ pub struct App {
     files_focused: Option<Panel>,
     /// Why the last save failed, or that a file has unsaved changes.
     files_notice: Option<(&'static str, String)>,
-    /// The question in the middle of the window, what it is about and at
-    /// which stage.
-    dialog: Option<(Closing, Stage, Dialog)>,
+    /// The question in the middle of the window and what it is about.
+    dialog: Option<(Question, Dialog)>,
     /// Closing ended with the window: the event loop stops when idle.
     exit_requested: bool,
     /// The focused shell waited for a command in the last frame; when it
@@ -811,7 +819,8 @@ impl App {
         if stage == Stage::Files {
             let names = self.unsaved_in(&closing);
             if !names.is_empty() {
-                self.dialog = Some((closing, Stage::Files, unsaved_dialog(&names)));
+                let dialog = unsaved_dialog(&names);
+                self.dialog = Some((Question::Close(closing, Stage::Files), dialog));
                 return;
             }
         }
@@ -819,7 +828,7 @@ impl App {
             let commands = self.running_in(&closing);
             if !commands.is_empty() {
                 let dialog = running_dialog(&closing, &commands, self.tabs.count());
-                self.dialog = Some((closing, Stage::Programs, dialog));
+                self.dialog = Some((Question::Close(closing, Stage::Programs), dialog));
                 return;
             }
         }
@@ -828,9 +837,18 @@ impl App {
 
     /// The answer to the question in the middle of the window.
     fn on_dialog_choice(&mut self, choice: Choice) {
-        let Some((closing, stage, _)) = self.dialog.take() else { return };
+        let Some((question, _)) = self.dialog.take() else { return };
         self.mouse.cursor = CursorIcon::Default;
         self.request_redraw();
+        let (closing, stage) = match question {
+            Question::Close(closing, stage) => (closing, stage),
+            Question::ResetSettings => {
+                if choice == Choice::Reset {
+                    self.reset_settings();
+                }
+                return;
+            }
+        };
         match (stage, choice) {
             (_, Choice::Cancel) => {}
             (Stage::Files, Choice::Save) => match self.save_unsaved(&closing) {
@@ -934,7 +952,7 @@ impl App {
     }
 
     fn dialog_layout(&self) -> Option<dialog::Layout> {
-        let (_, _, dialog) = self.dialog.as_ref()?;
+        let (_, dialog) = self.dialog.as_ref()?;
         let (area, scale) = self.dialog_area()?;
         Some(dialog.layout(area, scale))
     }
@@ -1021,6 +1039,9 @@ impl App {
         }
         if let Some(tip) = self.sidebar_area().and_then(|area| self.sidebar.tip(area, scale)) {
             return Some(tip);
+        }
+        if let Some((area, scale)) = self.settings_area() {
+            return self.settings.tip(area, scale);
         }
         if let Some((panel, hit)) = mouse.files_hover {
             let (_, layout) = self.panel_layout(panel)?;
@@ -1536,7 +1557,7 @@ impl App {
             if let Some(tip) = tip {
                 tip.paint(p, theme, window_area, scale);
             }
-            if let Some((_, _, dialog)) = dialog {
+            if let Some((_, dialog)) = dialog {
                 dialog.paint(p, theme, window_area, scale);
             }
         });
@@ -1859,13 +1880,23 @@ impl App {
         match outcome {
             Some(Outcome::OpenFile) => crate::settings::open(),
             Some(Outcome::Change(setting)) => {
-                self.change_setting(&setting);
+                self.change_settings(&[setting]);
+            }
+            Some(Outcome::ResetAll) => {
+                let names: Vec<_> = self.settings.resets().map(|(name, _)| name).collect();
+                self.dialog = Some((Question::ResetSettings, reset_dialog(&names)));
             }
             Some(Outcome::CreateTheme) => self.create_theme(),
             Some(Outcome::EditTheme(name)) => self.edit_theme(&name),
             None => {}
         }
         self.request_redraw();
+    }
+
+    /// Puts every setting of the page back to its default.
+    fn reset_settings(&mut self) {
+        let settings: Vec<_> = self.settings.resets().map(|(_, setting)| setting.clone()).collect();
+        self.change_settings(&settings);
     }
 
     /// Makes a theme of the user's own out of the colors in use, picks it
@@ -1878,7 +1909,7 @@ impl App {
         match Config::create_theme(&path, &self.config.theme) {
             Ok(name) => {
                 self.settings.catalog.themes = Config::themes(&path);
-                if self.change_setting(&Setting::Theme(name.clone())) {
+                if self.change_settings(&[Setting::Theme(name.clone())]) {
                     self.edit_theme(&name);
                 }
             }
@@ -1902,14 +1933,14 @@ impl App {
         self.open_file(&Config::theme_path(&path, name));
     }
 
-    /// Writes `setting` to the config file and applies it. Returns whether
+    /// Writes `settings` to the config file and applies them. Returns whether
     /// it could.
-    fn change_setting(&mut self, setting: &Setting) -> bool {
+    fn change_settings(&mut self, settings: &[Setting]) -> bool {
         let Some(path) = Config::default_path() else {
             log::warn!("this system has no config folder");
             return false;
         };
-        let changed = Config::change(&path, setting);
+        let changed = Config::change(&path, settings);
         let done = changed.is_ok();
         match changed {
             Ok(config) => {
@@ -1917,8 +1948,10 @@ impl App {
                 self.files_notice = None;
                 self.apply_config(config);
                 // It wins over Ctrl+=, even when the file already had it.
-                if let Setting::FontSize(size) = setting {
-                    self.set_font_size(*size);
+                for setting in settings {
+                    if let Setting::FontSize(size) = setting {
+                        self.set_font_size(*size);
+                    }
                 }
             }
             Err(err) => {
@@ -2535,7 +2568,7 @@ impl App {
         if self.dialog.is_some() {
             let (x, y) = (self.mouse.position.x as f32, self.mouse.position.y as f32);
             let layout = self.dialog_layout();
-            if let (Some(layout), Some((_, _, dialog)), MouseButton::Left) =
+            if let (Some(layout), Some((_, dialog)), MouseButton::Left) =
                 (layout, self.dialog.as_mut(), button)
             {
                 let choice = match state {
@@ -2743,7 +2776,7 @@ impl App {
         let (x, y) = (position.x as f32, position.y as f32);
         if self.dialog.is_some() {
             let layout = self.dialog_layout();
-            if let (Some(layout), Some((_, _, dialog))) = (layout, self.dialog.as_mut())
+            if let (Some(layout), Some((_, dialog))) = (layout, self.dialog.as_mut())
                 && dialog.set_hover(&layout, x, y)
             {
                 self.request_redraw();
@@ -3163,7 +3196,7 @@ impl ApplicationHandler<AppEvent> for App {
                 if self.preedit.is_some() {
                     return;
                 }
-                if let Some((_, _, dialog)) = &mut self.dialog {
+                if let Some((_, dialog)) = &mut self.dialog {
                     if let Some(choice) = dialog.key(&event.logical_key, self.modifiers) {
                         self.on_dialog_choice(choice);
                     }
@@ -3334,6 +3367,19 @@ fn running_dialog(closing: &Closing, commands: &[String], tabs: usize) -> Dialog
         title,
         vec![Line::plain(what), Line::strong(commands.join("  ·  "))],
         vec![(Choice::Close, "Close"), (Choice::Cancel, "Cancel")],
+    )
+}
+
+/// "Reset all settings?", with the ones that change.
+fn reset_dialog(names: &[&str]) -> Dialog {
+    let mut lines = vec![Line::plain("These go back to their defaults:")];
+    lines.extend(names.iter().map(|name| Line::strong(*name)));
+    lines.push(Line::plain("Your own themes are kept."));
+    Dialog::new(
+        dialog::ICON_RESET,
+        "Reset all settings?",
+        lines,
+        vec![(Choice::Reset, "Reset all"), (Choice::Cancel, "Cancel")],
     )
 }
 

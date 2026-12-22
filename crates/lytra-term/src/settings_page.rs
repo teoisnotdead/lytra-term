@@ -16,6 +16,7 @@ use lytra_term_terminal::{InstalledShell, ShellCommand};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::icons;
+use crate::tooltip::Tip;
 
 /// Sizes in logical pixels (multiplied by the display scale).
 const MAX_WIDTH: f32 = 760.0;
@@ -29,6 +30,9 @@ const STEPPER_WIDTH: f32 = 138.0;
 const SWITCH_WIDTH: f32 = 40.0;
 const SWITCH_HEIGHT: f32 = 22.0;
 const FILE_BUTTON_WIDTH: f32 = 140.0;
+const RESET_ALL_WIDTH: f32 = 84.0;
+/// Between a control and the arrow that resets it.
+const RESET_GAP: f32 = 4.0;
 const CARD_WIDTH: f32 = 152.0;
 const CARD_HEIGHT: f32 = 94.0;
 const CARD_NAME_HEIGHT: f32 = 28.0;
@@ -73,6 +77,15 @@ struct Row {
     label: &'static str,
     help: &'static str,
     control: Control,
+    /// How to go back to the default; `None` when it is there already.
+    reset: Option<Reset>,
+}
+
+#[derive(Debug)]
+struct Reset {
+    setting: Setting,
+    /// The default, as its control shows it.
+    name: String,
 }
 
 #[derive(Debug)]
@@ -105,6 +118,10 @@ enum Control {
 pub enum Hit {
     /// The button that opens the config file.
     OpenFile,
+    /// The button that resets every setting.
+    ResetAll,
+    /// The arrow that resets the setting of a row.
+    Reset(usize),
     /// A theme: row and card.
     Card(usize, usize),
     /// The pencil of a theme of the user's: row and card.
@@ -126,6 +143,8 @@ pub enum Hit {
 pub enum Outcome {
     Change(Setting),
     OpenFile,
+    /// Every setting back to its default, once the person agrees.
+    ResetAll,
     /// A new theme, a copy of the one in use.
     CreateTheme,
     /// Opens the file of the theme with this name.
@@ -160,6 +179,8 @@ struct RowRects {
     heading: Option<Rect>,
     row: Rect,
     control: Rect,
+    /// The arrow, when the setting is not the default.
+    reset: Option<Rect>,
     /// The themes, and the card to create another at the end.
     cards: Vec<Rect>,
 }
@@ -169,6 +190,8 @@ struct RowRects {
 pub struct Layout {
     title: Rect,
     file_button: Rect,
+    /// Only when there is something to reset.
+    reset_all: Option<Rect>,
     rows: Vec<RowRects>,
     /// Height of the whole page.
     total: f32,
@@ -179,9 +202,11 @@ pub struct Layout {
 /// The settings, in order, with the control of each.
 fn rows(catalog: &Catalog, now: &Current<'_>) -> Vec<Row> {
     let config = now.config;
-    let row = |heading, label, help, control| Row { heading, label, help, control };
+    let row = |heading, label, help, control, reset| Row { heading, label, help, control, reset };
+    let default = Config::default();
+    let default_theme = "dark";
 
-    let theme = config.theme_name.as_deref().unwrap_or("dark");
+    let theme = config.theme_name.as_deref().unwrap_or(default_theme);
     let themes = Control::Cards {
         cards: catalog.themes.clone(),
         selected: catalog.themes.iter().position(|(name, _)| name == theme),
@@ -192,7 +217,8 @@ fn rows(catalog: &Catalog, now: &Current<'_>) -> Vec<Row> {
     let fonts = choice(fonts, (family.clone(), Setting::FontFamily(family.clone())));
 
     // In whole pixels, which look sharper and are what people compare.
-    let px = (now.font_size * PX_PER_PT).round();
+    let in_px = |points: f32| (points * PX_PER_PT).round();
+    let px = in_px(now.font_size);
     let size =
         stepper(format!("{px} px"), px, 1.0, 8.0..=64.0, |px| Setting::FontSize(px / PX_PER_PT));
 
@@ -224,15 +250,15 @@ fn rows(catalog: &Catalog, now: &Current<'_>) -> Vec<Row> {
         });
     let dim = config.window.inactive_dim.min(100);
     let shown = if dim == 0 { "Off".to_owned() } else { format!("{dim}%") };
-    let dim = stepper(shown, f32::from(dim), 5.0, 0.0..=80.0, |percent| {
+    let dim_control = stepper(shown, f32::from(dim), 5.0, 0.0..=80.0, |percent| {
         Setting::InactiveDim(percent as u8)
     });
     let size_of = |(width, height): (u32, u32)| Setting::WindowSize { width, height };
     let window = (config.window.width, config.window.height);
     let named = |(w, h): (u32, u32), what: &str| (format!("{w} × {h}{what}"), size_of((w, h)));
-    let default = (1000, 640);
-    let sizes = std::iter::once(named(default, " (default)"))
-        .chain(now.window.filter(|w| *w != default).map(|w| named(w, " (as it is now)")));
+    let default_window = (default.window.width, default.window.height);
+    let sizes = std::iter::once(named(default_window, " (default)"))
+        .chain(now.window.filter(|w| *w != default_window).map(|w| named(w, " (as it is now)")));
     let window = choice(sizes, named(window, ""));
     let drawing = choice(
         [
@@ -243,34 +269,93 @@ fn rows(catalog: &Catalog, now: &Current<'_>) -> Vec<Row> {
     );
 
     let integration = config.shell.integration;
+
+    let reset = |changed: bool, setting, name: String| changed.then_some(Reset { setting, name });
+    let theme_reset = reset(
+        theme != default_theme,
+        Setting::Theme(default_theme.into()),
+        title_case(default_theme),
+    );
+    let font_reset = choice_reset(&fonts, Setting::FontFamily(default.font.family.clone()));
+    let default_px = in_px(default.font.size);
+    let size_reset =
+        reset(px != default_px, Setting::FontSize(default.font.size), format!("{default_px} px"));
+    let was = &default.window;
+    let padding_reset = reset(
+        config.window.padding != was.padding,
+        Setting::Padding(was.padding),
+        format!("{} px", was.padding),
+    );
+    let opacity_reset = reset(
+        config.window.opacity.min(100) != was.opacity,
+        Setting::Opacity(was.opacity),
+        format!("{}%", was.opacity),
+    );
+    let dim_reset = reset(
+        dim != was.inactive_dim,
+        Setting::InactiveDim(was.inactive_dim),
+        format!("{}%", was.inactive_dim),
+    );
+    let shell_reset = choice_reset(&shell, Setting::Shell { program: None, args: Vec::new() });
+    let folder_reset = choice_reset(&folder, Setting::WorkingDirectory(None));
+    let on = default.shell.integration;
+    let integration_reset = reset(
+        integration != on,
+        Setting::Integration(on),
+        if on { "on" } else { "off" }.to_owned(),
+    );
+    let lines_reset = choice_reset(&lines, Setting::ScrollbackLines(default.scrollback.lines));
+    let steps = default.scrollback.wheel_lines;
+    let wheel_reset = reset(
+        config.scrollback.wheel_lines != steps,
+        Setting::WheelLines(steps),
+        format!("{steps} lines"),
+    );
+    let window_reset = choice_reset(&window, size_of(default_window));
+    let drawing_reset = choice_reset(&drawing, Setting::Backend(default.renderer.backend));
     vec![
         row(
             Some("Appearance"),
             "Theme",
             "New theme makes a copy of the one in use, for you to change",
             themes,
+            theme_reset,
         ),
-        row(None, "Font", "Monospace fonts installed on this computer", fonts),
-        row(None, "Font size", "Also with Ctrl + mouse wheel", size),
-        row(None, "Margin", "Space around the text of the terminal", padding),
-        row(None, "Background opacity", opacity_help, opacity),
-        row(None, "Dim inactive panes", "With a split tab, fades the panes you are not in", dim),
-        row(Some("Terminal"), "Shell", "For new tabs and panes", shell),
-        row(None, "Starting folder", "Where the first tab opens", folder),
+        row(None, "Font", "Monospace fonts installed on this computer", fonts, font_reset),
+        row(None, "Font size", "Also with Ctrl + mouse wheel", size, size_reset),
+        row(None, "Margin", "Space around the text of the terminal", padding, padding_reset),
+        row(None, "Background opacity", opacity_help, opacity, opacity_reset),
+        row(
+            None,
+            "Darken inactive panes",
+            "When a tab is split, how much darker the panes you are not using look",
+            dim_control,
+            dim_reset,
+        ),
+        row(Some("Terminal"), "Shell", "For new tabs and panes", shell, shell_reset),
+        row(None, "Starting folder", "Where the first tab opens", folder, folder_reset),
         row(
             None,
             "Command blocks and input box",
             "In PowerShell, Bash and Zsh; for new tabs and panes",
             Control::Switch { on: integration, toggled: Setting::Integration(!integration) },
+            integration_reset,
         ),
-        row(None, "History", "Lines kept above the screen, for new tabs and panes", lines),
-        row(None, "Mouse wheel", "How far each step scrolls", wheel),
-        row(Some("Window"), "Size", "When a window opens", window),
+        row(
+            None,
+            "History",
+            "Lines kept above the screen, for new tabs and panes",
+            lines,
+            lines_reset,
+        ),
+        row(None, "Mouse wheel", "How far each step scrolls", wheel, wheel_reset),
+        row(Some("Window"), "Size", "When a window opens", window, window_reset),
         row(
             None,
             "Drawn by",
             "The graphics card suits 4K screens, but takes more memory. Needs a restart",
             drawing,
+            drawing_reset,
         ),
     ]
 }
@@ -286,6 +371,19 @@ fn choice(
         options.insert(0, current);
     }
     Control::Choice { options, selected: selected.unwrap_or(0) }
+}
+
+/// How the list `control` goes back to `default`, unless it is there.
+fn choice_reset(control: &Control, default: Setting) -> Option<Reset> {
+    let Control::Choice { options, selected } = control else { return None };
+    if options.get(*selected).is_some_and(|(_, setting)| *setting == default) {
+        return None;
+    }
+    let name = options
+        .iter()
+        .find(|(_, setting)| *setting == default)
+        .map_or("the default", |o| o.0.strip_suffix(" (default)").unwrap_or(&o.0));
+    Some(Reset { name: name.to_owned(), setting: default })
 }
 
 fn stepper(
@@ -408,6 +506,25 @@ impl SettingsPage {
         }
     }
 
+    /// The settings that are not the default: the name of each one and how to
+    /// put it back.
+    pub fn resets(&self) -> impl Iterator<Item = (&'static str, &Setting)> {
+        self.rows.iter().filter_map(|row| Some((row.label, &row.reset.as_ref()?.setting)))
+    }
+
+    fn reset(&self, row: usize) -> Option<Outcome> {
+        let reset = self.rows.get(row)?.reset.as_ref()?;
+        Some(Outcome::Change(reset.setting.clone()))
+    }
+
+    /// What the arrow under the pointer does.
+    pub fn tip(&self, area: Rect, scale: f32) -> Option<Tip> {
+        let Some(Hit::Reset(row)) = self.hover else { return None };
+        let anchor = self.layout(area, scale).rows.get(row)?.reset?;
+        let name = &self.rows.get(row)?.reset.as_ref()?.name;
+        Some(Tip::new(anchor, format!("Reset to {name}"), None))
+    }
+
     fn options(&self) -> &[(String, Setting)] {
         match self.list.and_then(|list| self.rows.get(list.row)).map(|row| &row.control) {
             Some(Control::Choice { options, .. }) => options,
@@ -425,6 +542,10 @@ impl SettingsPage {
         let title = Rect::new(x, start, width, s(TITLE_HEIGHT));
         let button_w = s(FILE_BUTTON_WIDTH).min(width / 2.0);
         let file_button = Rect::new(right - button_w, start, button_w, s(CONTROL_HEIGHT));
+        let reset_all = self.resets().next().map(|_| {
+            let w = s(RESET_ALL_WIDTH).min(width / 4.0);
+            Rect { x: file_button.x - s(CARD_GAP) - w, w, ..file_button }
+        });
 
         let mut y = start + title.h;
         let mut rows = Vec::with_capacity(self.rows.len());
@@ -435,6 +556,12 @@ impl SettingsPage {
                 rect
             });
             let mut rects = RowRects { heading, ..RowRects::default() };
+            let side = s(CONTROL_HEIGHT);
+            // Left of the control; for the themes, right of their label.
+            let reset_at = |end: f32, height: f32| {
+                let top = y + ((s(height) - side) / 2.0).round();
+                row.reset.as_ref().map(|_| Rect::new(end - side, top, side, side))
+            };
             if let Control::Cards { cards, .. } = &row.control {
                 let (w, h, gap) = (s(CARD_WIDTH), s(CARD_HEIGHT), s(CARD_GAP));
                 let columns = (((width + gap) / (w + gap)).floor() as usize).max(1);
@@ -446,6 +573,7 @@ impl SettingsPage {
                 rects.cards = (0..count).map(at).collect();
                 let lines = count.div_ceil(columns) as f32;
                 rects.row = Rect::new(x, y, width, s(CARDS_TOP) + lines * (h + gap) + s(6.0));
+                rects.reset = reset_at(right, CARDS_TOP);
             } else {
                 rects.row = Rect::new(x, y, width, s(ROW_HEIGHT));
                 let (w, h) = match row.control {
@@ -456,6 +584,7 @@ impl SettingsPage {
                 let (w, h) = (s(w).min((width / 2.0).round()), s(h));
                 let top = y + ((s(ROW_HEIGHT) - h) / 2.0).round();
                 rects.control = Rect::new(right - w, top, w, h);
+                rects.reset = reset_at(right - w - s(RESET_GAP), ROW_HEIGHT);
             }
             y += rects.row.h;
             rows.push(rects);
@@ -466,7 +595,7 @@ impl SettingsPage {
             let button = rows.get(list.row)?.control;
             Some(place_list(button, self.options().len(), area, scale))
         });
-        Layout { title, file_button, rows, total, list }
+        Layout { title, file_button, reset_all, rows, total, list }
     }
 
     /// Where option `index` of the open list is, if it is in view.
@@ -498,6 +627,9 @@ impl SettingsPage {
         if layout.file_button.contains(x, y) {
             return Some(Hit::OpenFile);
         }
+        if layout.reset_all.is_some_and(|rect| rect.contains(x, y)) {
+            return Some(Hit::ResetAll);
+        }
         self.rows.iter().zip(&layout.rows).enumerate().find_map(|(i, (row, rects))| {
             if let Some(at) = rects.cards.iter().position(|card| card.contains(x, y))
                 && let Control::Cards { cards, .. } = &row.control
@@ -511,6 +643,9 @@ impl SettingsPage {
                     }
                     Some(_) => Hit::Card(i, at),
                 });
+            }
+            if rects.reset.is_some_and(|rect| rect.contains(x, y)) {
+                return Some(Hit::Reset(i));
             }
             if !rects.control.contains(x, y) {
                 return None;
@@ -558,6 +693,8 @@ impl SettingsPage {
         }
         match pressed {
             Hit::OpenFile => Some(Outcome::OpenFile),
+            Hit::ResetAll => Some(Outcome::ResetAll),
+            Hit::Reset(row) => self.reset(row),
             Hit::Card(row, card) => self.pick_card(row, card),
             Hit::EditCard(row, card) => self.edit_card(row, card),
             Hit::NewCard(_) => Some(Outcome::CreateTheme),
@@ -618,7 +755,7 @@ impl SettingsPage {
     }
 
     /// Up and Down go from one setting to the next, Left and Right change
-    /// it, Enter uses it and Escape closes the open list.
+    /// it, Enter uses it, Delete resets it and Escape closes the open list.
     pub fn key(
         &mut self,
         key: &Key,
@@ -661,6 +798,7 @@ impl SettingsPage {
                 }
             }
             NamedKey::Enter | NamedKey::Space => self.use_control(self.focus?),
+            NamedKey::Delete | NamedKey::Backspace => self.reset(self.focus?),
             NamedKey::Escape => {
                 self.focus = None;
                 None
@@ -760,6 +898,10 @@ impl SettingsPage {
         button(p, theme, layout.file_button, scale, self.hover == Some(Hit::OpenFile));
         let style = text(12.5, theme.foreground);
         centered_text(p, layout.file_button, "Open config.toml", style);
+        if let Some(rect) = layout.reset_all {
+            button(p, theme, rect, scale, self.hover == Some(Hit::ResetAll));
+            centered_text(p, rect, "Reset all", style);
+        }
 
         for (i, (row, rects)) in self.rows.iter().zip(&layout.rows).enumerate() {
             if let (Some(name), Some(rect)) = (row.heading, rects.heading.filter(|r| visible(*r))) {
@@ -777,10 +919,23 @@ impl SettingsPage {
             let cards = matches!(row.control, Control::Cards { .. });
             let height = if cards { s(CARDS_TOP) } else { rect.h };
             let y = rect.y + ((height - name_h - help_h - s(2.0)) / 2.0).round();
-            let end = if cards { rect.x + rect.w } else { rects.control.x - s(16.0) };
+            let end = match rects.reset {
+                Some(reset) => reset.x - s(8.0),
+                None if cards => rect.x + rect.w,
+                None => rects.control.x - s(16.0),
+            };
             let room = (end - rect.x).max(0.0);
             p.text_clipped(rect.x, y, row.label, name, room);
             p.text_clipped(rect.x, y + name_h + s(2.0), row.help, help, room);
+
+            if let Some(rect) = rects.reset {
+                let hovered = self.hover == Some(Hit::Reset(i));
+                if hovered {
+                    p.rounded_rect(rect, s(RADIUS), theme.foreground, 0.12);
+                }
+                let color = if hovered { theme.foreground } else { theme.accent };
+                icons::reset(p, rect, s(14.0), color);
+            }
 
             let focused = self.focus == Some(i);
             if focused && !cards {
@@ -1175,6 +1330,59 @@ mod tests {
         let page = page(&config);
         let bigger = page.step(row(&page, "Font size"), true);
         assert_eq!(bigger, Some(Outcome::Change(Setting::FontSize(10.5))));
+    }
+
+    #[test]
+    fn only_what_changed_can_be_reset() {
+        let mut config = Config::default();
+        let untouched = page(&config);
+        assert_eq!(untouched.resets().count(), 0);
+        let layout = untouched.layout(AREA, 1.0);
+        assert!(layout.reset_all.is_none() && layout.rows.iter().all(|row| row.reset.is_none()));
+
+        config.window.inactive_dim = 50;
+        config.theme_name = Some("lytra".into());
+        config.shell.program = Some("nu.exe".into());
+        let mut page = page(&config);
+        let names: Vec<_> = page.resets().map(|(name, _)| name).collect();
+        assert_eq!(names, ["Theme", "Darken inactive panes", "Shell"]);
+        let layout = page.layout(AREA, 1.0);
+        assert_eq!(click(&mut page, layout.reset_all.expect("shown")), Some(Outcome::ResetAll));
+
+        let dim = row(&page, "Darken inactive panes");
+        let arrow = layout.rows[dim].reset.expect("shown");
+        assert!(arrow.x + arrow.w < layout.rows[dim].control.x);
+        let back = Outcome::Change(Setting::InactiveDim(20));
+        assert_eq!(click(&mut page, arrow), Some(back.clone()));
+        page.set_hover(Some(Hit::Reset(dim)));
+        assert_eq!(page.tip(AREA, 1.0).expect("a tip").label, "Reset to 20%");
+        page.set_hover(Some(Hit::Reset(row(&page, "Shell"))));
+        assert_eq!(page.tip(AREA, 1.0).expect("a tip").label, "Reset to PowerShell 7");
+
+        page.focus = Some(dim);
+        assert_eq!(press_key(&mut page, NamedKey::Delete), Some(back));
+        page.focus = Some(dim + 2);
+        assert_eq!(press_key(&mut page, NamedKey::Delete), None, "it is the default");
+    }
+
+    /// Every setting changed, and then reset, gives the defaults.
+    #[test]
+    fn resetting_everything_gives_the_defaults() {
+        let text = "[theme]\npreset = \"lytra\"\n[font]\nfamily = \"Consolas\"\nsize = 12\n\
+            [window]\npadding = 4\nwidth = 900\nheight = 500\nopacity = 80\ninactive_dim = 0\n\
+            [scrollback]\nlines = 500\nwheel_lines = 9\n\
+            [shell]\nprogram = \"nu\"\nargs = [\"-x\"]\nworking_directory = \"C:/x\"\n\
+            integration = false\n[renderer]\nbackend = \"gpu\"\n";
+        let dir = std::env::temp_dir().join(format!("lytra-term-reset-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("config.toml");
+        std::fs::write(&path, text).expect("write");
+        let page = page(&Config::load_from(&path).expect("valid"));
+        assert_eq!(page.resets().count(), page.rows.len(), "every row has its arrow");
+        let resets: Vec<Setting> = page.resets().map(|(_, setting)| setting.clone()).collect();
+        let config = Config::change(&path, &resets).expect("valid");
+        assert_eq!(config, Config { theme_name: Some("dark".into()), ..Config::default() });
+        std::fs::remove_dir_all(&dir).expect("clean up");
     }
 
     #[test]

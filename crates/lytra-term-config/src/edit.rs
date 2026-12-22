@@ -84,16 +84,18 @@ impl Setting {
 }
 
 impl Config {
-    /// Writes `setting` in the config file at `path`, creating it if there
+    /// Writes `settings` in the config file at `path`, creating it if there
     /// is none, and returns the settings as they are now. A file that has a
     /// mistake, or would have one, is left alone.
-    pub fn change(path: &Path, setting: &Setting) -> Result<Self, ConfigError> {
-        let text = match std::fs::read_to_string(path) {
+    pub fn change(path: &Path, settings: &[Setting]) -> Result<Self, ConfigError> {
+        let mut text = match std::fs::read_to_string(path) {
             Ok(text) => text,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => CONFIG_TEMPLATE.to_owned(),
             Err(source) => return Err(ConfigError::Read { path: path.to_owned(), source }),
         };
-        let text = with_setting(&text, path, setting)?;
+        for setting in settings {
+            text = with_setting(&text, path, setting)?;
+        }
         let config = Self::parse(&text, path, Some(&Self::themes_dir(path)))?;
         let written = match path.parent() {
             Some(dir) => std::fs::create_dir_all(dir),
@@ -206,14 +208,14 @@ mod tests {
         let path = dir.join("config.toml");
         let bigger = Setting::FontSize(12.0);
 
-        let config = Config::change(&path, &bigger).expect("created");
+        let config = Config::change(&path, std::slice::from_ref(&bigger)).expect("created");
         assert_eq!(config.font.size, 12.0);
         assert_eq!(Config::load_from(&path).expect("valid"), config);
 
         for (text, line) in [("[font\nsize = 9\n", 1), ("[font]\nsise = 9\n", 2), ("font = 3\n", 1)]
         {
             std::fs::write(&path, text).expect("write");
-            let err = Config::change(&path, &bigger).expect_err("mistake");
+            let err = Config::change(&path, std::slice::from_ref(&bigger)).expect_err("mistake");
             // An added line may push the mistake one down.
             let ConfigError::Parse { line: Some(at), .. } = err else { panic!("{err:?}") };
             assert!((line..=line + 1).contains(&at), "{text}: line {at}");
@@ -222,8 +224,11 @@ mod tests {
 
         // A theme that is gone can be fixed by picking another.
         std::fs::write(&path, "[theme]\npreset = \"gone\"\n").expect("write");
-        assert!(Config::change(&path, &bigger).is_err());
-        Config::change(&path, &Setting::Theme("lytra".into())).expect("fixed");
+        assert!(Config::change(&path, std::slice::from_ref(&bigger)).is_err());
+        Config::change(&path, &[Setting::Theme("lytra".into()), Setting::InactiveDim(5)])
+            .expect("fixed");
+        let config = Config::load_from(&path).expect("valid");
+        assert_eq!((config.theme_name.as_deref(), config.window.inactive_dim), (Some("lytra"), 5));
         std::fs::remove_dir_all(&dir).expect("clean up");
     }
 }
