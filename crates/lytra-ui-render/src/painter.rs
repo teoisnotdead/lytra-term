@@ -232,7 +232,7 @@ impl Painter<'_> {
             return;
         }
         let in_color = self.fonts.in_color(ch, variant);
-        let font = if in_color { FontKind::Emoji } else { style.font };
+        let font = if in_color { FontKind::Emoji } else { self.fonts.shared(style.font) };
         let key = GlyphKey::new(font, ch, style.size);
         if let Some(id) = self.cache.get(key, self.fonts) {
             let glyph = self.cache.glyph(id);

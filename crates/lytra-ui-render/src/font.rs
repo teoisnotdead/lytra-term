@@ -40,6 +40,9 @@ const UI_FAMILIES: &[&str] =
 /// Italic interface fonts, by file stem.
 const UI_ITALIC_STEMS: &[&str] = &["segoeuii", "notosansitalic", "dejavusansoblique"];
 
+/// The bold ones, as bold as those of [`ALIASES`].
+const UI_BOLD_ITALIC_STEMS: &[&str] = &["seguisbi", "notosansbolditalic", "dejavusansboldoblique"];
+
 /// Icon fonts, by file stem. Both Windows fonts share the same code points.
 const ICON_STEMS: &[&str] = &["segoeicons", "segmdl2"];
 
@@ -86,6 +89,13 @@ pub enum FontKind {
     UiBold,
     /// Interface font, italic (emphasis in Markdown).
     UiItalic,
+    UiBoldItalic,
+    /// The font for reading, of [`FontOptions::reading`]; without one, the
+    /// interface font.
+    Reading,
+    ReadingBold,
+    ReadingItalic,
+    ReadingBoldItalic,
     /// Icon font (Segoe Fluent Icons / MDL2 Assets on Windows).
     Icon,
     /// Emojis in color. The painter picks it by itself.
@@ -95,6 +105,8 @@ pub enum FontKind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FontOptions {
     pub family: String,
+    /// The family to read text in, if it is not to be the interface's.
+    pub reading: Option<String>,
     /// Size in points.
     pub size_pt: f32,
     /// Display scale factor (1.0 = 96 DPI).
@@ -179,6 +191,11 @@ enum Slot {
     Ui,
     UiBold,
     UiItalic,
+    UiBoldItalic,
+    Reading,
+    ReadingBold,
+    ReadingItalic,
+    ReadingBoldItalic,
     Icon,
     Fallback(usize),
 }
@@ -190,6 +207,34 @@ enum LazyFont {
     Failed,
 }
 
+impl LazyFont {
+    fn new(path: Option<PathBuf>) -> Self {
+        path.map_or(Self::Failed, Self::Pending)
+    }
+
+    fn load(&mut self) {
+        if let Self::Pending(path) = self {
+            *self = load_font(path).map_or(Self::Failed, |font| Self::Loaded(Box::new(font)));
+        }
+    }
+
+    fn get(&self) -> Option<&Font> {
+        match self {
+            Self::Loaded(font) => Some(font),
+            _ => None,
+        }
+    }
+}
+
+/// The font for reading. Only the regular one is loaded from the start.
+#[derive(Debug)]
+struct Reading {
+    regular: Font,
+    bold: LazyFont,
+    italic: LazyFont,
+    bold_italic: LazyFont,
+}
+
 #[derive(Debug)]
 pub(crate) struct FontSystem {
     mono: Font,
@@ -197,6 +242,8 @@ pub(crate) struct FontSystem {
     ui: Option<Font>,
     ui_bold: Option<Font>,
     ui_italic: Option<Font>,
+    ui_bold_italic: LazyFont,
+    reading: Option<Reading>,
     icon: Option<Font>,
     emoji: EmojiFont,
     fallbacks: Vec<LazyFont>,
@@ -227,6 +274,9 @@ impl FontSystem {
             .iter()
             .filter_map(|stem| index.find_stem(stem))
             .find_map(|p| load_font(&p));
+        let ui_bold_italic =
+            LazyFont::new(UI_BOLD_ITALIC_STEMS.iter().find_map(|stem| index.find_stem(stem)));
+        let reading = options.reading.as_deref().and_then(|family| index.load_reading(family));
 
         let icon =
             ICON_STEMS.iter().filter_map(|stem| index.find_stem(stem)).find_map(|p| load_font(&p));
@@ -245,6 +295,8 @@ impl FontSystem {
             ui,
             ui_bold,
             ui_italic,
+            ui_bold_italic,
+            reading,
             icon,
             emoji: EmojiFont::new(EMOJI_STEMS.iter().find_map(|stem| index.find_stem(stem))),
             fallbacks,
@@ -264,6 +316,23 @@ impl FontSystem {
 
     pub(crate) fn has_icons(&self) -> bool {
         self.icon.is_some()
+    }
+
+    pub(crate) fn has_reading(&self) -> bool {
+        self.reading.is_some()
+    }
+
+    /// The kind whose glyphs are those of `kind`: without a font for reading,
+    /// those of the interface, so that they are kept only once.
+    pub(crate) fn shared(&self, kind: FontKind) -> FontKind {
+        match kind {
+            _ if self.reading.is_some() => kind,
+            FontKind::Reading => FontKind::Ui,
+            FontKind::ReadingBold => FontKind::UiBold,
+            FontKind::ReadingItalic => FontKind::UiItalic,
+            FontKind::ReadingBoldItalic => FontKind::UiBoldItalic,
+            _ => kind,
+        }
     }
 
     /// Ascent and descent (negative) of a font at `px`.
@@ -312,11 +381,19 @@ impl FontSystem {
 
     /// The preferred font for a kind, ignoring glyph coverage.
     fn primary(&self, kind: FontKind) -> &Font {
-        match kind {
+        let reading = self.reading.as_ref().map(|reading| &reading.regular);
+        match self.shared(kind) {
             FontKind::Mono | FontKind::Icon | FontKind::Emoji => &self.mono,
             FontKind::MonoBold => self.mono_bold.as_ref().unwrap_or(&self.mono),
             FontKind::Ui => self.ui.as_ref().unwrap_or(&self.mono),
-            FontKind::UiBold => self.ui_bold.as_ref().or(self.ui.as_ref()).unwrap_or(&self.mono),
+            FontKind::UiBold | FontKind::UiBoldItalic => {
+                self.ui_bold.as_ref().or(self.ui.as_ref()).unwrap_or(&self.mono)
+            }
+            // All of a family sit on the same line.
+            FontKind::Reading
+            | FontKind::ReadingBold
+            | FontKind::ReadingItalic
+            | FontKind::ReadingBoldItalic => reading.unwrap_or(&self.mono),
             FontKind::UiItalic => {
                 self.ui_italic.as_ref().or(self.ui.as_ref()).unwrap_or(&self.mono)
             }
@@ -325,12 +402,22 @@ impl FontSystem {
 
     /// The first font, in preference order, that has a glyph for `ch`.
     fn font_for(&mut self, kind: FontKind, ch: char) -> &Font {
+        let kind = self.shared(kind);
+        self.wake(kind);
         let order: &[Slot] = match kind {
             FontKind::Mono | FontKind::Emoji => &[Slot::Mono],
             FontKind::MonoBold => &[Slot::MonoBold, Slot::Mono],
             FontKind::Ui => &[Slot::Ui, Slot::Mono],
             FontKind::UiBold => &[Slot::UiBold, Slot::Ui, Slot::Mono],
             FontKind::UiItalic => &[Slot::UiItalic, Slot::Ui, Slot::Mono],
+            FontKind::UiBoldItalic => &[Slot::UiBoldItalic, Slot::UiBold, Slot::Ui, Slot::Mono],
+            FontKind::Reading => &[Slot::Reading, Slot::Ui, Slot::Mono],
+            // A family may lack some: then those of the interface stand out.
+            FontKind::ReadingBold => &[Slot::ReadingBold, Slot::UiBold, Slot::Ui, Slot::Mono],
+            FontKind::ReadingItalic => &[Slot::ReadingItalic, Slot::UiItalic, Slot::Ui, Slot::Mono],
+            FontKind::ReadingBoldItalic => {
+                &[Slot::ReadingBoldItalic, Slot::UiBoldItalic, Slot::UiBold, Slot::Ui, Slot::Mono]
+            }
             FontKind::Icon => &[Slot::Icon, Slot::Mono],
         };
         let slot = order
@@ -342,18 +429,36 @@ impl FontSystem {
         self.slot(slot).unwrap_or(&self.mono)
     }
 
+    /// Loads the fonts that only text in `kind` needs.
+    fn wake(&mut self, kind: FontKind) {
+        let own = match (kind, &mut self.reading) {
+            (FontKind::ReadingBold, Some(reading)) => &mut reading.bold,
+            (FontKind::ReadingItalic, Some(reading)) => &mut reading.italic,
+            (FontKind::ReadingBoldItalic, Some(reading)) => &mut reading.bold_italic,
+            (FontKind::UiBoldItalic, _) => &mut self.ui_bold_italic,
+            _ => return,
+        };
+        own.load();
+        if kind == FontKind::ReadingBoldItalic && own.get().is_none() {
+            self.ui_bold_italic.load();
+        }
+    }
+
     fn slot(&self, slot: Slot) -> Option<&Font> {
+        let reading = self.reading.as_ref();
         match slot {
+            Slot::UiBoldItalic => self.ui_bold_italic.get(),
+            Slot::Reading => reading.map(|reading| &reading.regular),
+            Slot::ReadingBold => reading?.bold.get(),
+            Slot::ReadingItalic => reading?.italic.get(),
+            Slot::ReadingBoldItalic => reading?.bold_italic.get(),
             Slot::Mono => Some(&self.mono),
             Slot::MonoBold => self.mono_bold.as_ref(),
             Slot::Ui => self.ui.as_ref(),
             Slot::UiBold => self.ui_bold.as_ref(),
             Slot::UiItalic => self.ui_italic.as_ref(),
             Slot::Icon => self.icon.as_ref(),
-            Slot::Fallback(index) => match self.fallbacks.get(index) {
-                Some(LazyFont::Loaded(font)) => Some(font),
-                _ => None,
-            },
+            Slot::Fallback(index) => self.fallbacks.get(index)?.get(),
         }
     }
 
@@ -362,10 +467,8 @@ impl FontSystem {
     fn fallback_index(&mut self, ch: char) -> Option<usize> {
         let tried = if is_cjk(ch) { self.fallbacks.len() } else { self.first_cjk };
         self.fallbacks[..tried].iter_mut().position(|slot| {
-            if let LazyFont::Pending(path) = slot {
-                *slot = load_font(path).map_or(LazyFont::Failed, |f| LazyFont::Loaded(Box::new(f)));
-            }
-            matches!(slot, LazyFont::Loaded(font) if font.has_glyph(ch))
+            slot.load();
+            slot.get().is_some_and(|font| font.has_glyph(ch))
         })
     }
 }
@@ -520,6 +623,81 @@ impl FontIndex {
         let bold = bold_path.and_then(|path| load_font(&path));
         Some((regular, bold))
     }
+
+    /// Any family installed, by the name its files have inside: that of the
+    /// files says little ("timesbi", "pala").
+    fn load_reading(&self, family: &str) -> Option<Reading> {
+        let family = family.trim().to_lowercase();
+        // It says enough to look first at those that start the same.
+        let start: String = normalize(&family).chars().take(4).collect();
+        let (near, rest): (Vec<_>, Vec<_>) =
+            self.files.iter().partition(|(stem, _)| stem.starts_with(&start));
+        let mut faces = [const { None }; 4];
+        for files in [near, rest] {
+            for (_, path) in files {
+                if let Some(face) = face_names(path, false).and_then(|names| names.face(&family)) {
+                    faces[face as usize].get_or_insert_with(|| path.clone());
+                }
+            }
+            if faces[Face::Regular as usize].is_some() {
+                break;
+            }
+        }
+        let [regular, bold, italic, bold_italic] = faces;
+        let Some(regular) = regular.and_then(|path| load_font(&path)) else {
+            log::warn!("font `{family}` for reading: not found");
+            return None;
+        };
+        Some(Reading {
+            regular,
+            bold: LazyFont::new(bold),
+            italic: LazyFont::new(italic),
+            bold_italic: LazyFont::new(bold_italic),
+        })
+    }
+}
+
+/// The four of a family that go together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Face {
+    Regular,
+    Bold,
+    Italic,
+    BoldItalic,
+}
+
+/// What a font says it is called, in English.
+#[derive(Debug, Default)]
+struct FaceNames {
+    /// In groups of up to four: others have the weight in the family.
+    family: Option<String>,
+    style: Option<String>,
+    /// All the weights together, when they do not fit in four.
+    whole_family: Option<String>,
+    whole_style: Option<String>,
+}
+
+impl FaceNames {
+    /// Which one of `family` it is, in lower case, if it is.
+    fn face(&self, family: &str) -> Option<Face> {
+        let is = |name: &Option<String>| {
+            name.as_ref().is_some_and(|name| name.trim().to_lowercase() == family)
+        };
+        let style = if is(&self.family) {
+            &self.style
+        } else if is(&self.whole_family) {
+            &self.whole_style
+        } else {
+            return None;
+        };
+        match style.as_deref().map_or("regular".into(), str::to_lowercase).trim() {
+            "regular" | "normal" | "roman" | "book" => Some(Face::Regular),
+            "bold" => Some(Face::Bold),
+            "italic" | "oblique" => Some(Face::Italic),
+            "bold italic" | "bold oblique" => Some(Face::BoldItalic),
+            _ => None,
+        }
+    }
 }
 
 /// The monospace families installed, plus the one that ships with the app, in
@@ -539,9 +717,17 @@ pub fn mono_families() -> Vec<String> {
     names
 }
 
-/// The family of the font in `path` if it says it is monospace. Reads only
-/// the few bytes that tell: some fonts are 20 MB.
+/// The family of the font in `path` if it says it is monospace.
 fn mono_family(path: &Path) -> Option<String> {
+    // In English, as the files are named. The typographic family, where there
+    // is one, leaves out the weight.
+    let names = face_names(path, true)?;
+    names.whole_family.or(names.family)
+}
+
+/// What the font in `path` is called, with `mono` only if it says it is
+/// monospace. Reads only the few bytes that tell: some fonts are 20 MB.
+fn face_names(path: &Path, mono: bool) -> Option<FaceNames> {
     let mut file = File::open(path).ok()?;
     let mut read = |at: u32, len: usize| -> Option<Vec<u8>> {
         let mut bytes = vec![0; len];
@@ -566,12 +752,12 @@ fn mono_family(path: &Path) -> Option<String> {
         Some((u32_at(entry, 8)?, u32_at(entry, 12)?))
     };
     let (post, _) = table(b"post")?;
-    let fixed_pitch = u32_at(&read(post.checked_add(12)?, 4)?, 0)? != 0;
-    let (names, len) = table(b"name").filter(|&(_, len)| fixed_pitch && len < 1 << 20)?;
+    if mono && u32_at(&read(post.checked_add(12)?, 4)?, 0)? == 0 {
+        return None;
+    }
+    let (names, len) = table(b"name").filter(|&(_, len)| len < 1 << 20)?;
     let names = read(names, len as usize)?;
     let names = ttf_parser::name::Table::parse(&names)?.names;
-    // In English, as the files are named. The typographic family, where there
-    // is one, leaves out the weight.
     let name = |id: u16| {
         names
             .into_iter()
@@ -579,7 +765,12 @@ fn mono_family(path: &Path) -> Option<String> {
             .filter(|name| matches!(name.language_id, 0 | 0x409))
             .find_map(|name| name.to_string())
     };
-    name(ttf_parser::name_id::TYPOGRAPHIC_FAMILY).or_else(|| name(ttf_parser::name_id::FAMILY))
+    Some(FaceNames {
+        family: name(ttf_parser::name_id::FAMILY),
+        style: name(ttf_parser::name_id::SUBFAMILY),
+        whole_family: name(ttf_parser::name_id::TYPOGRAPHIC_FAMILY),
+        whole_style: name(ttf_parser::name_id::TYPOGRAPHIC_SUBFAMILY),
+    })
 }
 
 fn collect_fonts(dir: &Path, depth: u8, out: &mut Vec<(String, PathBuf)>) {
@@ -660,6 +851,64 @@ mod tests {
             assert!(!families.iter().any(|name| name == "Arial"), "{families:?}");
         }
         println!("{families:?}");
+    }
+
+    #[test]
+    fn faces_by_the_names_inside() {
+        let names = |family: &str, style: &str, whole: Option<(&str, &str)>| FaceNames {
+            family: Some(family.into()),
+            style: Some(style.into()),
+            whole_family: whole.map(|(family, _)| family.into()),
+            whole_style: whole.map(|(_, style)| style.into()),
+        };
+        let georgia = |style: &str| names("Georgia", style, None).face("georgia");
+        assert_eq!(georgia("Regular"), Some(Face::Regular));
+        assert_eq!(georgia("Bold Italic"), Some(Face::BoldItalic));
+        assert_eq!(names("Georgia Pro", "Regular", None).face("georgia"), None);
+        let light = names("Segoe UI Light", "Regular", Some(("Segoe UI", "Light")));
+        assert_eq!(light.face("segoe ui"), None, "it is not the regular one");
+        assert_eq!(light.face("segoe ui light"), Some(Face::Regular));
+        let bold = names("Inter", "Bold", Some(("Inter", "Bold")));
+        assert_eq!(bold.face("inter"), Some(Face::Bold));
+        let hack = concat!(env!("CARGO_MANIFEST_DIR"), "/fonts/Hack-Bold.ttf");
+        let hack = face_names(Path::new(hack), false).expect("names");
+        assert_eq!(hack.face("hack"), Some(Face::Bold));
+    }
+
+    #[test]
+    fn without_a_font_for_reading_it_is_the_interface() {
+        let options = |reading: Option<&str>| FontOptions {
+            family: "Hack".into(),
+            reading: reading.map(Into::into),
+            size_pt: 10.0,
+            scale: 1.0,
+        };
+        let pairs = [
+            (FontKind::Reading, FontKind::Ui),
+            (FontKind::ReadingBold, FontKind::UiBold),
+            (FontKind::ReadingItalic, FontKind::UiItalic),
+            (FontKind::ReadingBoldItalic, FontKind::UiBoldItalic),
+        ];
+        for reading in [None, Some("No Such Family")] {
+            let mut fonts = FontSystem::load(&options(reading)).expect("fonts");
+            assert!(!fonts.has_reading());
+            for (reading, ui) in pairs {
+                assert_eq!(fonts.shared(reading), ui);
+                assert_eq!(fonts.line_metrics(reading, 14.0), fonts.line_metrics(ui, 14.0));
+                assert_eq!(fonts.advance(reading, 'ñ', 14.0), fonts.advance(ui, 'ñ', 14.0));
+            }
+        }
+        if cfg!(windows) {
+            for family in ["Georgia", "times new roman", "Palatino Linotype", "Segoe UI"] {
+                let mut fonts = FontSystem::load(&options(Some(family))).expect("fonts");
+                assert!(fonts.has_reading(), "{family}");
+                let widths = pairs.map(|(kind, _)| fonts.advance(kind, 'm', 100.0));
+                let own = fonts.reading.as_ref().expect("reading");
+                for face in [&own.bold, &own.italic, &own.bold_italic] {
+                    assert!(face.get().is_some(), "{family}: {widths:?}");
+                }
+            }
+        }
     }
 
     #[test]

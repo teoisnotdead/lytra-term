@@ -6,6 +6,9 @@
 //! lays them out, wrapping lines to the width, and draws them. Raw HTML is
 //! left out; images show their description.
 
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use lytra_ui_core::{Rect, Rgb};
 use lytra_ui_render::{FontKind, Painter, TextStyle};
 use lytra_ui_theme::Theme;
@@ -24,7 +27,7 @@ const QUOTE_INDENT: f32 = 18.0;
 const CODE_PAD: f32 = 12.0;
 const CELL_PAD: f32 = 10.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Style {
     pub bold: bool,
     pub italic: bool,
@@ -44,7 +47,7 @@ pub struct Span {
 }
 
 /// What a list item starts with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Marker {
     /// A later paragraph of the same item.
     None,
@@ -73,6 +76,8 @@ pub struct Block {
     pub depth: u8,
     /// How deep in quotes.
     pub quote: u8,
+    /// The line of the text where it starts, from 0.
+    pub line: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -87,6 +92,38 @@ impl Markdown {
     fn block_text(block: &Block) -> String {
         block.spans.iter().map(|s| s.text.as_str()).collect()
     }
+}
+
+/// What the height of block `index` depends on, besides the width.
+fn print(blocks: &[Block], index: usize) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    // Where a link goes is not seen.
+    let spans = |spans: &[Span], hasher: &mut DefaultHasher| {
+        spans.len().hash(hasher);
+        for span in spans {
+            (&span.text, span.style, span.link.is_some()).hash(hasher);
+        }
+    };
+    let block = &blocks[index];
+    std::mem::discriminant(&block.kind).hash(&mut hasher);
+    match &block.kind {
+        Kind::Heading(level) => (level, index > 0).hash(&mut hasher),
+        // The next one of a list sits closer.
+        Kind::Item(marker) => {
+            (marker, blocks.get(index + 1).is_some_and(|next| next.depth > 0)).hash(&mut hasher);
+        }
+        Kind::Code(lines) => lines.hash(&mut hasher),
+        Kind::Table(rows) => {
+            for row in rows {
+                row.len().hash(&mut hasher);
+                row.iter().for_each(|cell| spans(cell, &mut hasher));
+            }
+        }
+        Kind::Paragraph | Kind::Rule => {}
+    }
+    (block.depth, block.quote).hash(&mut hasher);
+    spans(&block.spans, &mut hasher);
+    hasher.finish()
 }
 
 /// GitHub's anchor for a heading: "## Hello, World" → "hello-world".
@@ -106,7 +143,18 @@ pub fn parse(text: &str) -> Markdown {
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let mut b = Builder::default();
-    for event in Parser::new_ext(text, options) {
+    let mut lines = text.match_indices('\n').map(|(at, _)| at).peekable();
+    let mut line = 0;
+    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+        // What ends says where it started, which may be further up.
+        if matches!(event, Event::End(TagEnd::CodeBlock | TagEnd::Table)) {
+            b.line = b.opened;
+        } else {
+            while lines.next_if(|&at| at < range.start).is_some() {
+                line += 1;
+            }
+            b.line = line;
+        }
         b.event(event);
     }
     b.flush();
@@ -131,6 +179,10 @@ struct Builder {
     code: Option<String>,
     table: Option<Vec<Vec<Vec<Span>>>>,
     in_image: bool,
+    /// Of the event being read.
+    line: usize,
+    /// The line where the code or the table being read started.
+    opened: usize,
 }
 
 impl Builder {
@@ -148,8 +200,8 @@ impl Builder {
 
     fn start(&mut self, kind: Kind) {
         self.flush();
-        self.current =
-            Some(Block { kind, spans: Vec::new(), depth: self.depth(), quote: self.quote });
+        let (depth, quote, line) = (self.depth(), self.quote, self.line);
+        self.current = Some(Block { kind, spans: Vec::new(), depth, quote, line });
     }
 
     /// Text outside any block starts one: in a list, the item's.
@@ -234,6 +286,7 @@ impl Builder {
             Tag::CodeBlock(_) => {
                 self.flush();
                 self.code = Some(String::new());
+                self.opened = self.line;
             }
             Tag::List(start) => {
                 self.flush();
@@ -254,6 +307,7 @@ impl Builder {
             Tag::Table(_) => {
                 self.flush();
                 self.table = Some(Vec::new());
+                self.opened = self.line;
             }
             Tag::TableHead | Tag::TableRow => {
                 if let Some(rows) = &mut self.table {
@@ -370,23 +424,75 @@ pub struct Painted {
 /// Where the blocks of a document ended up, so that the next frame skips those
 /// out of view: laying out thousands of lines takes longer than a frame.
 ///
-/// It belongs to one [`Markdown`]: another text needs a new one. It starts
-/// over by itself when the width or the scale change.
+/// It belongs to one [`Markdown`]: another text needs a new one, or
+/// [`Cache::follow`] when it is the same with some changes. It starts over by
+/// itself when the width or the scale change, but not the fonts.
 #[derive(Debug, Clone, Default)]
 pub struct Cache {
     /// What the heights depend on: width, scale and where the blocks start.
     key: [f32; 3],
-    /// The top of each block and the top of the next one.
+    /// How many blocks the document has.
+    count: usize,
+    /// The top of each block and the top of the next one, for those laid out:
+    /// all of them after a frame.
     blocks: Vec<(f32, f32)>,
     anchors: Vec<(String, f32)>,
+    /// The height of each block that was in the text before it changed.
+    heights: Vec<Option<f32>>,
 }
 
 impl Cache {
     /// Forgets what was laid out in another way, or of another text.
-    fn check(&mut self, key: [f32; 3], blocks: usize) {
-        if self.key != key || self.blocks.len() != blocks {
-            *self = Self { key, ..Self::default() };
+    fn check(&mut self, key: [f32; 3], count: usize) {
+        if self.key[..2] != key[..2] || self.count != count {
+            *self = Self { key, count, ..Self::default() };
+        } else if self.key != key {
+            // Only further up or down, as when a title comes above.
+            self.heights = self.heights();
+            self.blocks.clear();
+            self.anchors.clear();
+            self.key = key;
         }
+    }
+
+    /// Of each block, also when it was not drawn since the text changed.
+    fn heights(&self) -> Vec<Option<f32>> {
+        if self.blocks.len() < self.count {
+            return self.heights.clone();
+        }
+        // Whole pixels, but for what is lost in adding up so many.
+        self.blocks.iter().map(|(top, next)| Some((next - top).round())).collect()
+    }
+
+    /// The top of block `index`, from the document's top, once it was drawn.
+    /// After the last one, where that one ends.
+    pub fn top(&self, index: usize) -> Option<f32> {
+        match index.checked_sub(1) {
+            Some(before) if index == self.blocks.len() => Some(self.blocks[before].1),
+            _ => self.blocks.get(index).map(|(top, _)| *top),
+        }
+    }
+
+    /// `old`, which it belongs to, is now `new`: keeps the heights of the
+    /// blocks that are in both.
+    pub fn follow(&mut self, old: &Markdown, new: &Markdown) {
+        let known = std::mem::take(self);
+        let (old, new) = (&old.blocks, &new.blocks);
+        if known.count != old.len() {
+            return;
+        }
+        let heights = known.heights().into_iter().enumerate();
+        let heights: HashMap<u64, f32> =
+            heights.filter_map(|(i, height)| Some((print(old, i), height?))).collect();
+        self.heights = (0..new.len()).map(|i| heights.get(&print(new, i)).copied()).collect();
+        (self.key, self.count) = (known.key, new.len());
+    }
+
+    /// The top of the block after `index`, not laid out since the text
+    /// changed, if it starts at `y` and is known to be out of view.
+    fn pass(&self, index: usize, y: f32, top: f32, bottom: f32) -> Option<f32> {
+        let next = y + (*self.heights.get(index)?)?;
+        (next < top || y > bottom).then_some(next)
     }
 
     /// The top of the block after `index`, if that one is known to be out of
@@ -448,18 +554,27 @@ pub fn paint_cached(
         let small = TextStyle { font: FontKind::Ui, size: s(12.0), color: theme.muted };
         ctx.text_clipped(p, left, y, folder, small, room);
         y += (small.size * LINE_SPACING).round();
-        let big = TextStyle { font: FontKind::UiBold, size: s(17.0), color: theme.muted };
+        let big = TextStyle { font: FontKind::ReadingBold, size: s(17.0), color: theme.muted };
         ctx.text_clipped(p, left, y, name, big, room);
         y += (big.size * LINE_SPACING).round() + s(BLOCK_GAP);
     }
 
     cache.check([room, scale, y], md.blocks.len());
-    let known = !cache.blocks.is_empty();
     // Backgrounds and marks reach a little past their block.
     let (view_top, view_bottom) = (scroll - s(BLOCK_GAP), scroll + area.h + s(BLOCK_GAP));
 
     for (i, block) in md.blocks.iter().enumerate() {
         if let Some(next) = cache.skip(i, view_top, view_bottom) {
+            y = next;
+            continue;
+        }
+        let known = i < cache.blocks.len();
+        let space_above = if i > 0 { s(8.0) } else { 0.0 };
+        if !known && matches!(block.kind, Kind::Heading(_)) {
+            cache.anchors.push((slug(&Markdown::block_text(block)), y + space_above));
+        }
+        if !known && let Some(next) = cache.pass(i, y, view_top, view_bottom) {
+            cache.blocks.push((y, next));
             y = next;
             continue;
         }
@@ -472,7 +587,7 @@ pub fn paint_cached(
         let top = y;
         let gap_after = s(BLOCK_GAP);
         let base = TextStyle {
-            font: FontKind::Ui,
+            font: FontKind::Reading,
             size: s(TEXT_SIZE),
             color: if block.quote > 0 { theme.muted } else { theme.foreground },
         };
@@ -480,13 +595,8 @@ pub fn paint_cached(
         match &block.kind {
             Kind::Heading(level) => {
                 let size = s(HEADING_SIZES[usize::from(level.saturating_sub(1)).min(5)]);
-                if i > 0 {
-                    y += s(8.0);
-                }
-                if !known {
-                    cache.anchors.push((slug(&Markdown::block_text(block)), y));
-                }
-                let style = TextStyle { font: FontKind::UiBold, size, ..base };
+                y += space_above;
+                let style = TextStyle { font: FontKind::ReadingBold, size, ..base };
                 y = ctx.flow(p, &block.spans, style, x, y, width);
                 if *level <= 2 {
                     y += s(6.0);
@@ -607,6 +717,7 @@ pub fn paint_cached(
             cache.blocks.push((start, y));
         }
     }
+    cache.heights = Vec::new();
     painted.anchors.clone_from(&cache.anchors);
     painted.height = y + s(PAD);
     painted.links = ctx.links;
@@ -766,7 +877,7 @@ impl Ctx<'_> {
             return y;
         }
         let pad = self.s(CELL_PAD);
-        let header = TextStyle { font: FontKind::UiBold, ..base };
+        let header = TextStyle { font: FontKind::ReadingBold, ..base };
         let mut col_w = vec![0.0_f32; cols];
         for (r, row) in rows.iter().enumerate() {
             let style = if r == 0 { header } else { base };
@@ -829,14 +940,13 @@ impl Ctx<'_> {
 /// How a span looks on top of the block's `base` style.
 fn span_style(span: &Span, base: TextStyle, theme: &Theme) -> TextStyle {
     let style = span.style;
-    let font = if style.code {
-        FontKind::Mono
-    } else if style.bold || base.font == FontKind::UiBold {
-        FontKind::UiBold
-    } else if style.italic {
-        FontKind::UiItalic
-    } else {
-        base.font
+    let bold = style.bold || base.font == FontKind::ReadingBold;
+    let font = match (bold, style.italic) {
+        _ if style.code => FontKind::Mono,
+        (true, true) => FontKind::ReadingBoldItalic,
+        (true, false) => FontKind::ReadingBold,
+        (false, true) => FontKind::ReadingItalic,
+        (false, false) => base.font,
     };
     let size = if style.code { (base.size * 0.88).round() } else { base.size };
     let color = if span.link.is_some() {
@@ -952,7 +1062,7 @@ mod tests {
     #[test]
     fn only_what_is_out_of_view_is_skipped() {
         let key = [600.0, 1.0, 20.0];
-        let mut cache = Cache { key, blocks: Vec::new(), anchors: Vec::new() };
+        let mut cache = Cache { key, count: 5, ..Cache::default() };
         assert_eq!(cache.skip(0, 100.0, 200.0), None, "nothing is known yet");
         cache.blocks =
             vec![(20.0, 60.0), (60.0, 110.0), (110.0, 190.0), (190.0, 260.0), (260.0, 300.0)];
@@ -960,8 +1070,104 @@ mod tests {
         assert_eq!(skipped, [Some(60.0), None, None, None, Some(300.0)]);
         cache.check(key, 5);
         assert_eq!(cache.blocks.len(), 5, "the same: kept");
+        assert_eq!(
+            [0, 4, 5, 6].map(|i| cache.top(i)),
+            [Some(20.0), Some(260.0), Some(300.0), None]
+        );
+        cache.check([600.0, 1.0, 70.0], 5);
+        assert!(cache.blocks.is_empty(), "further down");
+        assert_eq!(cache.heights, [40.0, 50.0, 80.0, 70.0, 40.0].map(Some), "but as tall");
         cache.check([500.0, 1.0, 20.0], 5);
+        assert!(cache.heights.is_empty());
         assert!(cache.blocks.is_empty(), "narrower");
+    }
+
+    #[test]
+    fn each_block_knows_its_line() {
+        let text = "\n# T\n\nuno\ndos\n\n```\na\nb\n```\n- x\n  - y\n\n    z\n\n> q\n>\n> r\n\n\
+                    | a |\n|---|\n| 1 |\n\n---\n<p>\nno\n</p>\n\n1. fin\r\n2. ya";
+        let lines: Vec<usize> = parse(text).blocks.iter().map(|b| b.line).collect();
+        assert_eq!(lines, [1, 3, 6, 10, 11, 13, 15, 17, 19, 23, 28, 29]);
+        let shown = parse("```\nx\n```\nz\n\n    c\n").blocks;
+        assert_eq!(shown.iter().map(|b| b.line).collect::<Vec<_>>(), [0, 3, 5]);
+    }
+
+    /// A cache as if each block were as tall as its text is long.
+    fn laid_out(md: &Markdown) -> Cache {
+        let mut cache = Cache { count: md.blocks.len(), ..Cache::default() };
+        let mut y = 16.8;
+        for block in &md.blocks {
+            let text = Markdown::block_text(block);
+            if matches!(block.kind, Kind::Heading(_)) {
+                cache.anchors.push((slug(&text), y));
+            }
+            cache.blocks.push((y, y + text.len() as f32));
+            y += text.len() as f32;
+        }
+        cache
+    }
+
+    #[test]
+    fn only_what_changed_is_laid_out_again() {
+        let text = "# uno\n\ndos\n\n- tres\n- [cuatro](a)\n\n# cinco\n\n| a |\n|---|\n";
+        let old = parse(text);
+        let kept = |text: &str| {
+            let new = parse(text);
+            let mut cache = laid_out(&old);
+            cache.follow(&old, &new);
+            assert_eq!((cache.count, cache.blocks.len()), (new.blocks.len(), 0));
+            cache.heights.iter().map(|height| height.map(|h| h as u8)).collect::<Vec<_>>()
+        };
+        let all = [Some(3), Some(3), Some(4), Some(6), Some(5), Some(0)];
+        assert_eq!(kept(text), all);
+        let both = kept(&text.replace("dos", "dos y algo").replace("cinco", "seis"));
+        assert_eq!(both, [Some(3), None, Some(4), Some(6), None, Some(0)], "in several places");
+        // Twice without a frame in between.
+        let (once, twice) = (parse(&text.replace("dos", "2")), parse(&text.replace("uno", "1")));
+        let mut cache = laid_out(&old);
+        cache.follow(&old, &once);
+        cache.follow(&once, &twice);
+        let still: Vec<bool> = cache.heights.iter().map(Option::is_some).collect();
+        assert_eq!(still, [false, false, true, true, true, true]);
+        let link = kept(&text.replace("dos", "[dos](b)"));
+        assert_eq!(link, [Some(3), None, Some(4), Some(6), Some(5), Some(0)], "links renumbered");
+        let above = kept(&format!("dos\n\n{text}"));
+        assert_eq!(above[..3], [Some(3), None, Some(3)], "the heading is not the first one now");
+        let shorter = kept("- tres\n");
+        assert_eq!(shorter, [None], "the list goes on no more");
+        assert_eq!(kept(""), []);
+        let mut never_drawn = Cache::default();
+        never_drawn.follow(&old, &old);
+        assert!(never_drawn.heights.is_empty());
+    }
+
+    #[test]
+    fn known_heights_are_enough_out_of_view() {
+        let heights = vec![Some(3.0), None, Some(4.0), Some(6.0)];
+        let cache = Cache { count: 4, heights, ..Cache::default() };
+        assert_eq!(cache.pass(1, 20.0, 100.0, 200.0), None, "it changed");
+        assert_eq!(cache.pass(2, 20.0, 100.0, 200.0), Some(24.0));
+        assert_eq!(cache.pass(2, 98.0, 100.0, 200.0), None, "in view");
+        assert_eq!(cache.pass(3, 201.0, 100.0, 200.0), Some(207.0));
+        assert_eq!(cache.pass(4, 201.0, 100.0, 200.0), None);
+    }
+
+    #[test]
+    fn bold_and_italic_go_together() {
+        let md = parse("**a *b*** *c* d `e`\n");
+        let theme = Theme::default();
+        let base = |font| TextStyle { font, size: 14.0, color: theme.foreground };
+        let fonts = |font| -> Vec<FontKind> {
+            let spans = md.blocks[0].spans.iter().filter(|span| span.text != " ");
+            spans.map(|span| span_style(span, base(font), &theme).font).collect()
+        };
+        use FontKind::{Mono, Reading, ReadingBold, ReadingBoldItalic, ReadingItalic};
+        assert_eq!(fonts(Reading), [ReadingBold, ReadingBoldItalic, ReadingItalic, Reading, Mono]);
+        assert_eq!(
+            fonts(ReadingBold),
+            [ReadingBold, ReadingBoldItalic, ReadingBoldItalic, ReadingBold, Mono],
+            "in a heading"
+        );
     }
 
     #[test]

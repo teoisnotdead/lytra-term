@@ -558,6 +558,7 @@ impl App {
     fn font_options(&self, scale: f64) -> FontOptions {
         FontOptions {
             family: self.config.font.family.clone(),
+            reading: None,
             size_pt: self.font_size,
             scale: scale as f32,
         }

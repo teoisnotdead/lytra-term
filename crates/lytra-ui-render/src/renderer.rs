@@ -92,6 +92,12 @@ impl Renderer {
         CellSize { width: m.width, height: m.height }
     }
 
+    /// Whether the family asked for reading is installed; if not, that text
+    /// is in the interface font.
+    pub fn has_reading_font(&self) -> bool {
+        self.fonts.has_reading()
+    }
+
     pub fn size(&self) -> PixelSize {
         self.size
     }
