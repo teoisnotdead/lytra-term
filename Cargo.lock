@@ -1011,7 +1011,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lytra-term"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1037,7 +1037,7 @@ dependencies = [
 
 [[package]]
 name = "lytra-term-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dirs",
  "log",
@@ -1051,7 +1051,7 @@ dependencies = [
 
 [[package]]
 name = "lytra-term-terminal"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alacritty_terminal",
  "dirs",
@@ -1063,7 +1063,7 @@ dependencies = [
 
 [[package]]
 name = "lytra-ui-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bitflags 2.13.2",
  "serde",
@@ -1071,7 +1071,7 @@ dependencies = [
 
 [[package]]
 name = "lytra-ui-markdown"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lytra-ui-core",
  "lytra-ui-render",
@@ -1081,7 +1081,7 @@ dependencies = [
 
 [[package]]
 name = "lytra-ui-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "ab_glyph_rasterizer",
@@ -1100,14 +1100,14 @@ dependencies = [
 
 [[package]]
 name = "lytra-ui-text"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "unicode-width",
 ]
 
 [[package]]
 name = "lytra-ui-theme"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "log",
  "lytra-ui-core",
@@ -1118,7 +1118,7 @@ dependencies = [
 
 [[package]]
 name = "lytra-ui-widgets"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lytra-ui-core",
  "lytra-ui-render",
