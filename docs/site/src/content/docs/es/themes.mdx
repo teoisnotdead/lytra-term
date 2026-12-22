@@ -1,0 +1,69 @@
+---
+title: Temas
+description: Los temas incluidos, cómo hacer el tuyo y qué es cada color.
+---
+
+import Themes from '../../../components/Themes.astro';
+
+Lytra Term trae cuatro temas. Se eligen en los ajustes (`Ctrl+,`) y cambian al momento.
+
+<Themes />
+
+## Hacer el tuyo
+
+1. En los ajustes, pulsa **New theme**. Hace una copia del tema que usas y abre su archivo junto a la terminal.
+2. Cambia los colores y guarda con `Ctrl+S`: los ves aplicados al instante.
+3. Para volver a editarlo, pulsa el lápiz de su tarjeta.
+
+Los temas son archivos de la carpeta `themes`, junto a [`config.toml`](/es/configuration/#el-archivo), y se llaman como su archivo: `mio.toml` es el tema `mio`. Para compartir uno, comparte el archivo. Para quitarlo, elige otro y bórralo.
+
+### Partir de otro tema
+
+Un tema no tiene que definir todos los colores. Con `preset` parte de otro y cambia solo los que digas:
+
+```toml title="themes/mio.toml"
+preset = "lytra"
+background = "#000000"
+accent = "#ff9e64"
+```
+
+### Cambiar solo un color
+
+Si te gusta un tema salvo por un color, no hace falta crear otro. Ponlo en `[theme]` y manda sobre el del tema:
+
+```toml title="config.toml"
+[theme]
+preset = "dark"
+accent = "#a78bfa"
+```
+
+:::note
+Los colores que pongas ahí siguen aunque cambies de tema en los ajustes. Para quitarlos, borra su línea.
+:::
+
+## Los colores
+
+Todos se escriben como `"#rrggbb"`.
+
+| Clave | Qué colorea |
+| --- | --- |
+| `foreground` | El texto |
+| `background` | El fondo |
+| `accent` | El cursor, el panel activo y los resaltados |
+| `selection` | El fondo del texto seleccionado |
+| `muted` | El texto secundario: pestañas inactivas, ayudas |
+| `border` | Las líneas que separan |
+| `surface` | La pestaña activa y los botones bajo el ratón |
+| `danger` | El botón de cerrar la ventana, bajo el ratón |
+| `error_background` | El fondo de los bloques que fallaron |
+| `normal` | Los ocho colores que usan los programas |
+| `bright` | Los mismos ocho, brillantes |
+
+`normal` y `bright` son listas de ocho colores, siempre en este orden: negro, rojo, verde, amarillo, azul, magenta, cian y blanco.
+
+```toml title="themes/mio.toml"
+normal = [
+  "#616161", "#ff8272", "#b4fa72", "#fefdc2",
+  "#a5d5fe", "#ff8ffd", "#d0d1fe", "#f1f1f1",
+]
+```

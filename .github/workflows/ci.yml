@@ -10,6 +10,25 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  docs:
+    name: documentation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: docs/site/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: docs/site/pnpm-lock.yaml
+      - name: Build
+        run: pnpm install --frozen-lockfile && pnpm build
+        working-directory: docs/site
+        env:
+          ASTRO_TELEMETRY_DISABLED: 1
+
   check:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}

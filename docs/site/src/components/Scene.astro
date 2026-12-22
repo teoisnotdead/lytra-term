@@ -1,0 +1,52 @@
+---
+// A part of the home page: a text and, beside it, a screenshot.
+import { Image } from 'astro:assets';
+
+interface Props {
+	title: string;
+	image: ImageMetadata;
+	alt: string;
+	/** The screenshot on the left. */
+	reverse?: boolean;
+}
+
+const { title, image, alt, reverse = false } = Astro.props;
+---
+
+<section class:list={['scene', { reverse }]}>
+	<div class="text">
+		<h2>{title}</h2>
+		<slot />
+	</div>
+	<Image src={image} alt={alt} />
+</section>
+
+<style>
+	.scene {
+		display: grid;
+		gap: 1.5rem;
+		align-items: center;
+		margin-block: 5rem 0;
+	}
+	h2 {
+		margin: 0 0 0.75rem;
+		font-size: var(--sl-text-3xl);
+		line-height: 1.2;
+	}
+	.scene :global(img) {
+		margin: 0;
+		width: 100%;
+	}
+	@media (min-width: 50rem) {
+		.scene {
+			grid-template-columns: 2fr 3fr;
+			gap: 3.5rem;
+		}
+		.reverse {
+			grid-template-columns: 3fr 2fr;
+		}
+		.reverse .text {
+			order: 1;
+		}
+	}
+</style>

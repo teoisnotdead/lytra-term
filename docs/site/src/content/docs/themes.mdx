@@ -1,0 +1,69 @@
+---
+title: Themes
+description: The built-in themes, how to make your own and what each color is.
+---
+
+import Themes from '../../components/Themes.astro';
+
+Lytra Term comes with four themes. Pick one in the settings (`Ctrl+,`) and it changes right away.
+
+<Themes />
+
+## Making your own
+
+1. In the settings, press **New theme**. It makes a copy of the theme you use and opens its file next to the terminal.
+2. Change the colors and save with `Ctrl+S`: you see them right away.
+3. To edit it again, press the pencil on its card.
+
+Themes are files in the `themes` folder, next to [`config.toml`](/configuration/#the-file), and are named after their file: `mine.toml` is the theme `mine`. To share one, share the file. To remove it, pick another one and delete it.
+
+### Starting from another theme
+
+A theme does not have to set every color. With `preset` it starts from another one and changes only what you write:
+
+```toml title="themes/mine.toml"
+preset = "lytra"
+background = "#000000"
+accent = "#ff9e64"
+```
+
+### Changing a single color
+
+If you like a theme except for one color, there is no need to create another. Put it in `[theme]` and it wins over the theme's:
+
+```toml title="config.toml"
+[theme]
+preset = "dark"
+accent = "#a78bfa"
+```
+
+:::note
+Colors you put there stay even if you change the theme in the settings. To remove them, delete their line.
+:::
+
+## The colors
+
+They are all written as `"#rrggbb"`.
+
+| Key | What it colors |
+| --- | --- |
+| `foreground` | The text |
+| `background` | The background |
+| `accent` | The cursor, the active pane and highlights |
+| `selection` | The background of selected text |
+| `muted` | Secondary text: inactive tabs, hints |
+| `border` | The lines that separate things |
+| `surface` | The active tab, and buttons under the pointer |
+| `danger` | The button that closes the window, under the pointer |
+| `error_background` | The background of blocks that failed |
+| `normal` | The eight colors programs use |
+| `bright` | The same eight, bright |
+
+`normal` and `bright` are lists of eight colors, always in this order: black, red, green, yellow, blue, magenta, cyan and white.
+
+```toml title="themes/mine.toml"
+normal = [
+  "#616161", "#ff8272", "#b4fa72", "#fefdc2",
+  "#a5d5fe", "#ff8ffd", "#d0d1fe", "#f1f1f1",
+]
+```

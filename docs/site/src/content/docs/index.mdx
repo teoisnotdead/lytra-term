@@ -1,0 +1,104 @@
+---
+title: Lytra Term
+description: A fast and very light terminal, with blocks, panes and a file explorer.
+template: splash
+hero:
+  title: The light terminal with everything at hand
+  tagline: Every command stays in its own block, files open right beside it, and it all takes about 10 MB of memory.
+  image:
+    # The mark of Lytra Term (assets/icon/mark.svg), one piece per card.
+    html: |
+      <svg class="mark" viewBox="1 0 21 24" role="img" aria-label="Lytra Term logo">
+        <defs>
+          <linearGradient id="mark-color" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#c4b1fc" />
+            <stop offset="1" stop-color="#8b6cf0" />
+          </linearGradient>
+        </defs>
+        <rect class="hole" x="11.4" y="9.8" width="8.2" height="11.8" rx="1.3" />
+        <g fill="url(#mark-color)">
+          <path class="third" d="M 4.7 2 H 10.3 A 1.7 1.7 0 0 1 12 3.7 V 4.2 H 8.5 A 3 3 0 0 0 5.5 7.2 V 14.6 H 4.7 A 1.7 1.7 0 0 1 3 12.9 V 3.7 A 1.7 1.7 0 0 1 4.7 2 Z" />
+          <path class="second" d="M 8.7 5.7 H 14.3 A 1.7 1.7 0 0 1 16 7.4 V 7.9 H 12.5 A 3 3 0 0 0 9.5 10.9 V 18.3 H 8.7 A 1.7 1.7 0 0 1 7 16.6 V 7.4 A 1.7 1.7 0 0 1 8.7 5.7 Z" />
+          <path fill-rule="evenodd" d="M 12.7 9.4 H 18.3 A 1.7 1.7 0 0 1 20 11.1 V 20.3 A 1.7 1.7 0 0 1 18.3 22 H 12.7 A 1.7 1.7 0 0 1 11 20.3 V 11.1 A 1.7 1.7 0 0 1 12.7 9.4 Z M 13.702 12.692 L 16.002 15.192 A 0.75 0.75 0 0 1 16.002 16.208 L 13.702 18.708 A 0.75 0.75 0 0 1 12.598 17.692 L 14.431 15.7 L 12.598 13.708 A 0.75 0.75 0 0 1 13.702 12.692 Z" />
+        </g>
+        <rect class="cursor" x="15.7" y="17.45" width="2.9" height="1.5" rx="0.75" />
+      </svg>
+  actions:
+    - text: Getting started
+      link: /getting-started/
+      icon: right-arrow
+    - text: All the settings
+      link: /configuration/
+      variant: minimal
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import Scene from '../../components/Scene.astro';
+import Themes from '../../components/Themes.astro';
+import settings from '../../assets/settings.png';
+import blocks from '../../assets/blocks.png';
+import panes from '../../assets/panes.png';
+
+<div class="window">
+
+![Lytra Term with the file explorer, two blocks of commands and a file open on the right.](../../assets/home-en.png)
+
+</div>
+
+<Scene title="Every command, in its block" image={blocks} alt="Two blocks; the second one, in red, is a command that failed.">
+	See at a glance where each output starts and ends, which folder and branch it ran in, and how long it took. If something fails, its block turns red.
+
+	[How blocks work](/usage/#blocks)
+</Scene>
+
+<Scene title="Terminals and files, together" image={panes} alt="The file explorer and two terminals, the right one active." reverse>
+	Split the tab into as many panes as you like. Browse the folder in the sidebar, edit a file or read formatted Markdown without leaving the window.
+
+	[Panes and files](/usage/#tabs-and-panes)
+</Scene>
+
+<Scene title="Your way, without editing files" image={settings} alt="The settings tab, with the themes and the options for the font and the window.">
+	Theme, font, shell and transparency are changed in a tab, and you see them right away. If you go too far, an arrow puts each setting back.
+
+	[All the settings](/configuration/)
+</Scene>
+
+<dl class="details not-content">
+	<div>
+		<dt>Remembers for you</dt>
+		<dd>Suggests commands from your history as you type. <kbd>Tab</kbd> accepts them.</dd>
+	</div>
+	<div>
+		<dt>Searches everything</dt>
+		<dd>The terminal with <kbd>Ctrl+F</kbd> and your files with <kbd>Ctrl+Shift+F</kbd>.</dd>
+	</div>
+	<div>
+		<dt>Ready for Claude Code</dt>
+		<dd>Images, mouse, several lines, and a notice when it is done.</dd>
+	</div>
+	<div>
+		<dt>With your shell</dt>
+		<dd>PowerShell, Bash, Git Bash and Zsh, with your aliases and your setup.</dd>
+	</div>
+	<div>
+		<dt>Really light</dt>
+		<dd>Written in Rust, without Electron or a browser inside.</dd>
+	</div>
+	<div>
+		<dt>On three systems</dt>
+		<dd>The same terminal on Windows, macOS and Linux.</dd>
+	</div>
+</dl>
+
+<h2 class="centered">Four themes, and the one you make</h2>
+
+<Themes />
+
+<h2 class="centered">Where to go next</h2>
+
+<CardGrid>
+	<LinkCard title="Getting started" description="The window, and what to try first." href="/getting-started/" />
+	<LinkCard title="Keyboard shortcuts" description="All of them, by task." href="/shortcuts/" />
+	<LinkCard title="Themes" description="Making your own, and what each color is." href="/themes/" />
+	<LinkCard title="Shells" description="What works in each one, and how to change it." href="/shells/" />
+</CardGrid>

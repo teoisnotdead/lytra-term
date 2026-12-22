@@ -1,0 +1,66 @@
+---
+// The built-in themes, with the colors they have in the code right now.
+import rust from '../../../../crates/lytra-term-config/src/theme.rs?raw';
+
+const names = [...rust.match(/BUILTIN_THEMES: [^=]+= \[([^\]]+)\]/)![1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+
+function colors(name: string) {
+	// "dark" is the default one; the others are a function with their name.
+	const start = rust.indexOf(name === 'dark' ? 'fn default() -> Self' : `fn ${name}() -> Self`);
+	const body = rust.slice(start, rust.indexOf('\n    }\n', start));
+	const one = Object.fromEntries(
+		[...body.matchAll(/(\w+): Rgb::hex\(0x([0-9a-f]{6})\)/g)].map((m) => [m[1], `#${m[2]}`]),
+	);
+	const normal = [...(body.match(/normal: \[([^\]]+)\]/)?.[1] ?? '').matchAll(/0x([0-9a-f]{6})/g)].map((m) => `#${m[1]}`);
+	if (start < 0 || Object.keys(one).length !== 9 || normal.length !== 8) {
+		throw new Error(`Cannot read the colors of the theme "${name}" in theme.rs`);
+	}
+	return { name, one, normal };
+}
+
+const themes = names.map(colors);
+---
+
+<div class="themes not-content">
+	{
+		themes.map(({ name, one, normal }) => (
+			<figure style={`background:${one.background};color:${one.foreground};border-color:${one.border}`}>
+				<figcaption>{name}</figcaption>
+				<pre><span style={`color:${one.muted}`}>~\lytra-term git:(main)</span>{'\n'}<b><span style={`color:${normal[2]}`}>git</span> <span style={`color:${normal[4]}`}>status</span></b>{'\n'}On branch <span style={`color:${one.accent}`}>main</span></pre>
+				<div>{normal.map((color) => <i style={`background:${color}`} title={color} />)}</div>
+			</figure>
+		))
+	}
+</div>
+
+<style>
+	.themes {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+		gap: 1rem;
+		margin-block: 1.5rem;
+	}
+	figure {
+		margin: 0;
+		padding: 0.9rem 1rem;
+		border: 1px solid;
+		border-radius: 0.5rem;
+	}
+	figcaption {
+		font-weight: 600;
+		margin-bottom: 0.6rem;
+	}
+	pre {
+		margin: 0 0 0.8rem;
+		font-family: var(--sl-font-mono);
+		font-size: 0.8rem;
+		line-height: 1.6;
+	}
+	div > i {
+		display: inline-block;
+		width: 0.85rem;
+		height: 0.85rem;
+		margin-inline-end: 0.35rem;
+		border-radius: 50%;
+	}
+</style>

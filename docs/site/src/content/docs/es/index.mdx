@@ -1,0 +1,104 @@
+---
+title: Lytra Term
+description: Una terminal rápida y muy ligera, con bloques, paneles y explorador de archivos.
+template: splash
+hero:
+  title: La terminal ligera que lo tiene todo a mano
+  tagline: Cada comando queda en su bloque, los archivos se abren al lado y todo ocupa unos 10 MB de memoria.
+  image:
+    # The mark of Lytra Term (assets/icon/mark.svg), one piece per card.
+    html: |
+      <svg class="mark" viewBox="1 0 21 24" role="img" aria-label="Logo de Lytra Term">
+        <defs>
+          <linearGradient id="mark-color" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#c4b1fc" />
+            <stop offset="1" stop-color="#8b6cf0" />
+          </linearGradient>
+        </defs>
+        <rect class="hole" x="11.4" y="9.8" width="8.2" height="11.8" rx="1.3" />
+        <g fill="url(#mark-color)">
+          <path class="third" d="M 4.7 2 H 10.3 A 1.7 1.7 0 0 1 12 3.7 V 4.2 H 8.5 A 3 3 0 0 0 5.5 7.2 V 14.6 H 4.7 A 1.7 1.7 0 0 1 3 12.9 V 3.7 A 1.7 1.7 0 0 1 4.7 2 Z" />
+          <path class="second" d="M 8.7 5.7 H 14.3 A 1.7 1.7 0 0 1 16 7.4 V 7.9 H 12.5 A 3 3 0 0 0 9.5 10.9 V 18.3 H 8.7 A 1.7 1.7 0 0 1 7 16.6 V 7.4 A 1.7 1.7 0 0 1 8.7 5.7 Z" />
+          <path fill-rule="evenodd" d="M 12.7 9.4 H 18.3 A 1.7 1.7 0 0 1 20 11.1 V 20.3 A 1.7 1.7 0 0 1 18.3 22 H 12.7 A 1.7 1.7 0 0 1 11 20.3 V 11.1 A 1.7 1.7 0 0 1 12.7 9.4 Z M 13.702 12.692 L 16.002 15.192 A 0.75 0.75 0 0 1 16.002 16.208 L 13.702 18.708 A 0.75 0.75 0 0 1 12.598 17.692 L 14.431 15.7 L 12.598 13.708 A 0.75 0.75 0 0 1 13.702 12.692 Z" />
+        </g>
+        <rect class="cursor" x="15.7" y="17.45" width="2.9" height="1.5" rx="0.75" />
+      </svg>
+  actions:
+    - text: Primeros pasos
+      link: /es/getting-started/
+      icon: right-arrow
+    - text: Todas las opciones
+      link: /es/configuration/
+      variant: minimal
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import Scene from '../../../components/Scene.astro';
+import Themes from '../../../components/Themes.astro';
+import ajustes from '../../../assets/settings.png';
+import bloques from '../../../assets/blocks.png';
+import paneles from '../../../assets/panes.png';
+
+<div class="window">
+
+![Lytra Term con el explorador de archivos, dos bloques de comandos y un archivo Markdown abierto a la derecha.](../../../assets/home-es.png)
+
+</div>
+
+<Scene title="Cada comando, en su bloque" image={bloques} alt="Dos bloques; el segundo, en rojo, es de un comando que falló.">
+	Ves de un vistazo dónde empieza y termina cada salida, en qué carpeta y rama se ejecutó y cuánto tardó. Si algo falla, su bloque se pone rojo.
+
+	[Cómo funcionan los bloques](/es/usage/#bloques)
+</Scene>
+
+<Scene title="Terminales y archivos, juntos" image={paneles} alt="El explorador de archivos y dos terminales, la de la derecha activa." reverse>
+	Divide la pestaña en los paneles que quieras. Recorre la carpeta en la barra lateral, edita un archivo o lee un Markdown con formato sin salir de la ventana.
+
+	[Paneles y archivos](/es/usage/#pestañas-y-paneles)
+</Scene>
+
+<Scene title="A tu manera, sin tocar archivos" image={ajustes} alt="La pestaña de ajustes, con los temas y las opciones de la fuente y la ventana.">
+	Tema, fuente, shell y transparencia se cambian en una pestaña y se ven al momento. Si te pasas, una flecha devuelve cada opción a su sitio.
+
+	[Todas las opciones](/es/configuration/)
+</Scene>
+
+<dl class="details not-content">
+	<div>
+		<dt>Recuerda por ti</dt>
+		<dd>Sugiere comandos de tu historial mientras escribes. <kbd>Tab</kbd> los acepta.</dd>
+	</div>
+	<div>
+		<dt>Busca en todo</dt>
+		<dd>En la terminal con <kbd>Ctrl+F</kbd> y en los archivos con <kbd>Ctrl+Shift+F</kbd>.</dd>
+	</div>
+	<div>
+		<dt>Lista para Claude Code</dt>
+		<dd>Imágenes, ratón, varias líneas y un aviso cuando termina.</dd>
+	</div>
+	<div>
+		<dt>Con tu shell</dt>
+		<dd>PowerShell, Bash, Git Bash y Zsh, con tus alias y tu configuración.</dd>
+	</div>
+	<div>
+		<dt>Ligera de verdad</dt>
+		<dd>Escrita en Rust, sin Electron ni un navegador dentro.</dd>
+	</div>
+	<div>
+		<dt>En tres sistemas</dt>
+		<dd>La misma terminal en Windows, macOS y Linux.</dd>
+	</div>
+</dl>
+
+<h2 class="centered">Cuatro temas, y el que tú hagas</h2>
+
+<Themes />
+
+<h2 class="centered">Sigue por aquí</h2>
+
+<CardGrid>
+	<LinkCard title="Primeros pasos" description="La ventana y qué probar primero." href="/es/getting-started/" />
+	<LinkCard title="Atajos de teclado" description="Todos, por tarea." href="/es/shortcuts/" />
+	<LinkCard title="Temas" description="Hacer el tuyo y qué es cada color." href="/es/themes/" />
+	<LinkCard title="Shells" description="Qué funciona en cada uno y cómo cambiarlo." href="/es/shells/" />
+</CardGrid>
