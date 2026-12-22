@@ -59,8 +59,6 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const PANE_GAP: f32 = 1.0;
 /// How far from a divider the pointer still grabs it, in logical pixels.
 const DIVIDER_SLOP: f32 = 4.0;
-/// Panes without the focus are dimmed with the background at this opacity.
-const UNFOCUSED_DIM: f32 = 0.35;
 
 /// Events posted to the UI thread from other threads.
 #[derive(Debug)]
@@ -1413,7 +1411,8 @@ impl App {
                 dividers = tab.panes.geometry(tab.areas(ui.content, ui.gap).0, ui.gap).dividers;
             }
         }
-        let dim = panes.len() > 1;
+        // The background laid over the panes without the focus.
+        let dim = f32::from(self.config.window.inactive_dim.min(100)) / 100.0;
 
         let active = self.tabs.active_index();
         let page = self.tabs.page_index().map(|index| TabView {
@@ -1513,8 +1512,8 @@ impl App {
                 if frame.focused && typing_panel.is_none() && !sidebar.typing() {
                     caret = text;
                 }
-                if dim && !frame.focused {
-                    p.rounded_rect(frame.pane.layout.pane, 0.0, theme.background, UNFOCUSED_DIM);
+                if dim > 0.0 && !frame.focused {
+                    p.rounded_rect(frame.pane.layout.pane, 0.0, theme.background, dim);
                 }
             }
             if let Some(caret) = caret {

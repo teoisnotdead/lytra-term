@@ -222,6 +222,11 @@ fn rows(catalog: &Catalog, now: &Current<'_>) -> Vec<Row> {
         stepper(format!("{opacity}%"), f32::from(opacity), 5.0, 20.0..=100.0, |percent| {
             Setting::Opacity(percent as u8)
         });
+    let dim = config.window.inactive_dim.min(100);
+    let shown = if dim == 0 { "Off".to_owned() } else { format!("{dim}%") };
+    let dim = stepper(shown, f32::from(dim), 5.0, 0.0..=80.0, |percent| {
+        Setting::InactiveDim(percent as u8)
+    });
     let size_of = |(width, height): (u32, u32)| Setting::WindowSize { width, height };
     let window = (config.window.width, config.window.height);
     let named = |(w, h): (u32, u32), what: &str| (format!("{w} × {h}{what}"), size_of((w, h)));
@@ -249,6 +254,7 @@ fn rows(catalog: &Catalog, now: &Current<'_>) -> Vec<Row> {
         row(None, "Font size", "Also with Ctrl + mouse wheel", size),
         row(None, "Margin", "Space around the text of the terminal", padding),
         row(None, "Background opacity", opacity_help, opacity),
+        row(None, "Dim inactive panes", "With a split tab, fades the panes you are not in", dim),
         row(Some("Terminal"), "Shell", "For new tabs and panes", shell),
         row(None, "Starting folder", "Where the first tab opens", folder),
         row(

@@ -158,6 +158,9 @@ pub struct WindowConfig {
     /// How solid the background is, in percent: under 100, what is behind
     /// the window shows through. Text stays solid.
     pub opacity: u8,
+    /// How much the panes without the focus fade into the background, in
+    /// percent. 0 leaves them as they are.
+    pub inactive_dim: u8,
 }
 
 impl Default for ShellConfig {
@@ -168,7 +171,7 @@ impl Default for ShellConfig {
 
 impl Default for WindowConfig {
     fn default() -> Self {
-        Self { padding: 16.0, width: 1000, height: 640, opacity: 100 }
+        Self { padding: 16.0, width: 1000, height: 640, opacity: 100, inactive_dim: 20 }
     }
 }
 

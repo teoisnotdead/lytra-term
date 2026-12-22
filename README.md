@@ -18,7 +18,7 @@ webview.
 - [x] Ajustes en una pestaña (engranaje o `Ctrl+,`): tema, fuente, terminal (las que haya instaladas), carpeta inicial, historial, tamaño de la ventana… Cada cambio se aplica al momento y se escribe en `config.toml` sin tocar el resto del archivo, que se puede seguir editando a mano
 - [x] Temas como archivos en `%APPDATA%\lytra-term\themes\` (`dark`, `lytra`, `light` y `ember` incluidos). "New theme", en los ajustes, hace una copia del que usas y la abre junto a la terminal: al guardar se ven los colores nuevos. El lápiz de su tarjeta la vuelve a abrir
 - [x] Fondo transparente: "Background opacity", en los ajustes, deja ver lo que hay detrás de la ventana; el texto sigue nítido. Con el dibujo por CPU (el normal). Probado en Windows; en macOS y Linux (en X11, con un compositor) compila, pero falta verlo en una pantalla
-- [x] Paneles divididos: cada uno con su shell y su caja de entrada; clic o `Alt+flechas` para cambiar, arrastrar la línea para redimensionar
+- [x] Paneles divididos: cada uno con su shell y su caja de entrada; clic o `Alt+flechas` para cambiar, arrastrar la línea para redimensionar. Los que no usas se ven algo más apagados; cuánto, en los ajustes ("Dim inactive panes")
 - [x] Clics, arrastre y rueda del ratón para los programas que los piden (Claude Code, lazygit, vim); con `Shift` se selecciona texto como siempre
 - [x] Avisos: cuando Claude Code termina o pide algo (o un programa hace sonar la campana) y no lo estás mirando, su pestaña muestra un punto y el icono de la barra de tareas parpadea
 - [x] Buscar en la terminal con `Ctrl+F`: en pantalla y en todo el historial, sin distinguir mayúsculas, con los resultados resaltados

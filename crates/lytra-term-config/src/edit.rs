@@ -22,6 +22,8 @@ pub enum Setting {
     },
     /// Of the background, in percent.
     Opacity(u8),
+    /// Of the panes without the focus, in percent.
+    InactiveDim(u8),
     ScrollbackLines(usize),
     WheelLines(u16),
     /// `args` go with the program: without one they mean nothing.
@@ -50,6 +52,9 @@ impl Setting {
                 vec![("width", int(i64::from(*width))), ("height", int(i64::from(*height)))],
             ),
             Self::Opacity(percent) => ("window", vec![("opacity", int(i64::from(*percent)))]),
+            Self::InactiveDim(percent) => {
+                ("window", vec![("inactive_dim", int(i64::from(*percent)))])
+            }
             Self::ScrollbackLines(lines) => {
                 ("scrollback", vec![("lines", int(i64::try_from(*lines).unwrap_or(i64::MAX)))])
             }
@@ -173,6 +178,7 @@ mod tests {
         let window = read(&Setting::WindowSize { width: 1200, height: 700 }).window;
         assert_eq!((window.width, window.height), (1200, 700));
         assert_eq!(read(&Setting::Opacity(85)).window.opacity, 85);
+        assert_eq!(read(&Setting::InactiveDim(0)).window.inactive_dim, 0);
         assert_eq!(read(&Setting::ScrollbackLines(500)).scrollback.lines, 500);
         assert_eq!(read(&Setting::WheelLines(5)).scrollback.wheel_lines, 5);
         assert!(!read(&Setting::Integration(false)).shell.integration);
