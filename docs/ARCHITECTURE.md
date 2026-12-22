@@ -30,7 +30,7 @@ Las dependencias van **siempre hacia abajo**: ningún crate conoce a los que est
 | `lytra-ui-render` | Dibujar texto, iconos, rectángulos y grillas (CPU o GPU); fuentes y caché de glifos. | Qué es una terminal; winit. |
 | `lytra-ui-theme` | Los colores: temas incluidos y los de una carpeta que elige la app; leer TOML y decir en qué línea está el error. | Dónde guarda cada app su configuración. |
 | `lytra-ui-text` | Editar texto sin dibujarlo: documento con cursor, selección y deshacer (`buffer`), y campo de una línea (`editor`). | Ventanas, fuentes, archivos. |
-| `lytra-ui-markdown` | Pasar Markdown a bloques, ajustarlo al ancho y dibujarlo. | Archivos y paneles. |
+| `lytra-ui-markdown` | Pasar Markdown a bloques, ajustarlo al ancho y dibujarlo; `paint_cached` salta lo que no se ve. | Archivos y paneles. |
 | `lytra-ui-widgets` | Iconos, diálogos (cada app pone sus respuestas), avisos, ayudas, campo de texto, IME, parpadeo del cursor, bordes de la ventana. | Qué hace cada botón. |
 
 Los `lytra-ui-*` no dependen de ningún `lytra-term*`, para que otras apps Lytra puedan usarlos.
