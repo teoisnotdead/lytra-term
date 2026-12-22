@@ -20,6 +20,8 @@ pub enum Setting {
         width: u32,
         height: u32,
     },
+    /// Of the background, in percent.
+    Opacity(u8),
     ScrollbackLines(usize),
     WheelLines(u16),
     /// `args` go with the program: without one they mean nothing.
@@ -47,6 +49,7 @@ impl Setting {
                 "window",
                 vec![("width", int(i64::from(*width))), ("height", int(i64::from(*height)))],
             ),
+            Self::Opacity(percent) => ("window", vec![("opacity", int(i64::from(*percent)))]),
             Self::ScrollbackLines(lines) => {
                 ("scrollback", vec![("lines", int(i64::try_from(*lines).unwrap_or(i64::MAX)))])
             }
@@ -169,6 +172,7 @@ mod tests {
         assert_eq!(read(&Setting::Padding(8.0)).window.padding, 8.0);
         let window = read(&Setting::WindowSize { width: 1200, height: 700 }).window;
         assert_eq!((window.width, window.height), (1200, 700));
+        assert_eq!(read(&Setting::Opacity(85)).window.opacity, 85);
         assert_eq!(read(&Setting::ScrollbackLines(500)).scrollback.lines, 500);
         assert_eq!(read(&Setting::WheelLines(5)).scrollback.wheel_lines, 5);
         assert!(!read(&Setting::Integration(false)).shell.integration);

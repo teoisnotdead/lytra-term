@@ -57,7 +57,7 @@ pub fn paint_backgrounds(
         if block.status == BlockStatus::Failed
             && let Some(rect) = clip(top, bottom)
         {
-            p.rounded_rect(rect, 0.0, theme.error_background, 1.0);
+            p.backdrop(rect, theme.error_background);
             let edge = (ERROR_EDGE * scale).round();
             p.rounded_rect(Rect { w: edge, ..rect }, 0.0, theme.normal[1], 1.0);
         }

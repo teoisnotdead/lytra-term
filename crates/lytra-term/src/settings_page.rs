@@ -212,6 +212,16 @@ fn rows(catalog: &Catalog, now: &Current<'_>) -> Vec<Row> {
 
     let padding = config.window.padding;
     let padding = stepper(format!("{padding} px"), padding, 4.0, 0.0..=64.0, Setting::Padding);
+    let opacity = config.window.opacity.min(100);
+    // With the graphics card it does nothing.
+    let opacity_help = match config.renderer.backend {
+        RendererBackend::Cpu => "Under 100%, what is behind the window shows through",
+        RendererBackend::Gpu => "Only when drawn by the processor (see below)",
+    };
+    let opacity =
+        stepper(format!("{opacity}%"), f32::from(opacity), 5.0, 20.0..=100.0, |percent| {
+            Setting::Opacity(percent as u8)
+        });
     let size_of = |(width, height): (u32, u32)| Setting::WindowSize { width, height };
     let window = (config.window.width, config.window.height);
     let named = |(w, h): (u32, u32), what: &str| (format!("{w} × {h}{what}"), size_of((w, h)));
@@ -238,6 +248,7 @@ fn rows(catalog: &Catalog, now: &Current<'_>) -> Vec<Row> {
         row(None, "Font", "Monospace fonts installed on this computer", fonts),
         row(None, "Font size", "Also with Ctrl + mouse wheel", size),
         row(None, "Margin", "Space around the text of the terminal", padding),
+        row(None, "Background opacity", opacity_help, opacity),
         row(Some("Terminal"), "Shell", "For new tabs and panes", shell),
         row(None, "Starting folder", "Where the first tab opens", folder),
         row(
@@ -869,7 +880,7 @@ impl SettingsPage {
                 let gap = s(3.0);
                 let size = rect.h - 2.0 * gap;
                 let x = if *on { rect.x + rect.w - gap - size } else { rect.x + gap };
-                p.rounded_rect(Rect::new(x, rect.y + gap, size, size), size / 2.0, knob, 1.0);
+                p.solid_rect(Rect::new(x, rect.y + gap, size, size), size / 2.0, knob);
             }
         }
     }
@@ -986,8 +997,9 @@ fn paint_card(
     let inside = Rect::new(rect.x + border, rect.y + border, rect.w - 2.0 * border, 0.0);
     let bottom = rect.y + rect.h - name_h;
     let screen = Rect { h: bottom - inside.y, ..inside };
-    p.rounded_rect(screen, s(RADIUS) - border, card.background, 1.0);
-    p.rect(screen.x, screen.y + s(RADIUS), screen.w, screen.h - s(RADIUS), card.background);
+    p.solid_rect(screen, s(RADIUS) - border, card.background);
+    let below = Rect { y: screen.y + s(RADIUS), h: screen.h - s(RADIUS), ..screen };
+    p.solid_rect(below, 0.0, card.background);
 
     let mono = TextStyle { font: FontKind::Mono, size: s(11.0), color: card.foreground };
     let (x, line) = (rect.x + s(10.0), s(17.0));

@@ -122,18 +122,21 @@ impl Renderer {
         Ok(())
     }
 
-    /// Draws one frame: `paint` describes it, the backend rasterizes it.
-    pub fn render(&mut self, clear: Rgb, paint: impl FnOnce(&mut Painter<'_>)) {
+    /// Draws one frame: `paint` describes it, the backend rasterizes it. The
+    /// background is `clear` at `opacity`, from 0 to 1, for windows created
+    /// transparent. Only the CPU backend does it: on the GPU it is solid.
+    pub fn render(&mut self, clear: Rgb, opacity: f32, paint: impl FnOnce(&mut Painter<'_>)) {
         self.cache.trim();
         self.cmds.clear();
         paint(&mut Painter {
             fonts: &mut self.fonts,
             cache: &mut self.cache,
             cmds: &mut self.cmds,
+            background: clear,
         });
         self.fonts.end_frame();
         match &mut self.backend {
-            Backend::Cpu(cpu) => cpu.draw(clear, &self.cmds, &self.cache),
+            Backend::Cpu(cpu) => cpu.draw(clear, opacity, &self.cmds, &self.cache),
             Backend::Gpu(gpu) => gpu.draw(clear, &self.cmds, &self.cache),
         }
     }

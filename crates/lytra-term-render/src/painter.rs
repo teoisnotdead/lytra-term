@@ -14,8 +14,24 @@ use crate::glyph_cache::{GlyphCache, GlyphId};
 /// One primitive, in physical pixels.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum DrawCmd {
-    Rect { x: f32, y: f32, w: f32, h: f32, color: Rgb, alpha: f32, radius: f32 },
-    Glyph { x: f32, y: f32, id: GlyphId, color: Rgb },
+    /// With `base` it is part of the window's background: it takes the place
+    /// of what is under it, as see-through as the rest of the background.
+    Rect {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        color: Rgb,
+        alpha: f32,
+        radius: f32,
+        base: bool,
+    },
+    Glyph {
+        x: f32,
+        y: f32,
+        id: GlyphId,
+        color: Rgb,
+    },
 }
 
 /// How a piece of interface text looks.
@@ -32,6 +48,8 @@ pub struct Painter<'a> {
     pub(crate) fonts: &'a mut FontSystem,
     pub(crate) cache: &'a mut GlyphCache,
     pub(crate) cmds: &'a mut Vec<DrawCmd>,
+    /// The color of the window's background.
+    pub(crate) background: Rgb,
 }
 
 /// A part of a cell: left, top, right and bottom, from 0 to 1.
@@ -100,11 +118,28 @@ impl Painter<'_> {
         self.rounded_rect(Rect::new(x, y, w, h), 0.0, color, 1.0);
     }
 
-    /// A rectangle with rounded corners and/or transparency.
+    /// A rectangle with rounded corners and/or transparency. One in the color
+    /// of the window's background is part of it: the desktop shows through
+    /// there too, when it does in the rest.
     pub fn rounded_rect(&mut self, rect: Rect, radius: f32, color: Rgb, alpha: f32) {
+        self.push_rect(rect, radius, color, alpha, color == self.background);
+    }
+
+    /// A part of the window's background in another color, as see-through as
+    /// the rest.
+    pub fn backdrop(&mut self, rect: Rect, color: Rgb) {
+        self.push_rect(rect, 0.0, color, 1.0, true);
+    }
+
+    /// A rectangle nothing shows through, even in the background's color.
+    pub fn solid_rect(&mut self, rect: Rect, radius: f32, color: Rgb) {
+        self.push_rect(rect, radius, color, 1.0, false);
+    }
+
+    fn push_rect(&mut self, rect: Rect, radius: f32, color: Rgb, alpha: f32, base: bool) {
         let Rect { x, y, w, h } = rect;
         if w > 0.0 && h > 0.0 && alpha > 0.0 {
-            self.cmds.push(DrawCmd::Rect { x, y, w, h, color, alpha, radius });
+            self.cmds.push(DrawCmd::Rect { x, y, w, h, color, alpha, radius, base });
         }
     }
 

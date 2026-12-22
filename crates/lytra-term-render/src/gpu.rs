@@ -290,7 +290,7 @@ impl GpuBackend {
         self.instances.clear();
         for cmd in cmds {
             let instance = match *cmd {
-                DrawCmd::Rect { x, y, w, h, color, alpha, radius } => Instance {
+                DrawCmd::Rect { x, y, w, h, color, alpha, radius, base: _ } => Instance {
                     rect: [x, y, w, h],
                     uv: [0.0; 4],
                     color: color.to_f32(alpha),

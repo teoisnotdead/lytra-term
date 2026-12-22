@@ -102,12 +102,18 @@ Conclusiones:
   de piel, familias) se ven como emojis separados.
 - La GPU queda como opción (`[renderer] backend = "gpu"`) para pantallas 4K o de alta frecuencia; si falla al
   iniciar, se vuelve automáticamente a CPU. Forzar API gráfica: `WGPU_BACKEND=dx12|vulkan|gl`.
+- **Fondo transparente** (`[window] opacity`), solo por CPU: cada píxel lleva su opacidad y el sistema mezcla la
+  ventana con lo que hay detrás. Lo que se pinta con el color de fondo del tema es fondo (`DrawCmd::Rect { base }`):
+  reemplaza lo que hubiera debajo en vez de sumarse, así que un panel sobre el texto lo tapa sin quedar más opaco.
+  `Painter::backdrop` hace lo mismo con otro color (los bloques con error) y `Painter::solid_rect`, lo contrario.
+  Windows, X11 y Wayland quieren el color multiplicado por la opacidad; macOS, sin multiplicar. `softbuffer` lo
+  permite en macOS y Wayland desde una versión aún sin publicar: por eso `Cargo.toml` apunta a un commit.
 
 ## Cómo añadir cosas
 
 - **Una pieza de UI nueva** (bloques, explorador, paleta de comandos): un módulo en `lytra-term` con su layout
   y *hit testing* puros (testeados) y un `paint(&mut Painter)`, como `chrome.rs`.
-- **Un backend de dibujo nuevo** (p. ej. Direct2D): implementar `draw(clear, cmds, cache)` junto a
+- **Un backend de dibujo nuevo** (p. ej. Direct2D): implementar `draw(clear, opacity, cmds, cache)` junto a
   `cpu.rs`/`gpu.rs` y añadirlo al `enum Backend` de `renderer.rs`.
 - **Un rasterizador de fuentes nativo** (DirectWrite, Core Text): se enchufa detrás de `FontSystem` en
   `lytra-term-render/src/font.rs`.

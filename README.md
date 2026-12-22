@@ -17,6 +17,7 @@ webview.
 - [x] Configuración TOML que se aplica al guardar, sin reiniciar; los errores se muestran en la ventana
 - [x] Ajustes en una pestaña (engranaje o `Ctrl+,`): tema, fuente, terminal (las que haya instaladas), carpeta inicial, historial, tamaño de la ventana… Cada cambio se aplica al momento y se escribe en `config.toml` sin tocar el resto del archivo, que se puede seguir editando a mano
 - [x] Temas como archivos en `%APPDATA%\lytra-term\themes\` (`dark`, `lytra`, `light` y `ember` incluidos). "New theme", en los ajustes, hace una copia del que usas y la abre junto a la terminal: al guardar se ven los colores nuevos. El lápiz de su tarjeta la vuelve a abrir
+- [x] Fondo transparente: "Background opacity", en los ajustes, deja ver lo que hay detrás de la ventana; el texto sigue nítido. Con el dibujo por CPU (el normal). Probado en Windows; en macOS y Linux (en X11, con un compositor) compila, pero falta verlo en una pantalla
 - [x] Paneles divididos: cada uno con su shell y su caja de entrada; clic o `Alt+flechas` para cambiar, arrastrar la línea para redimensionar
 - [x] Clics, arrastre y rueda del ratón para los programas que los piden (Claude Code, lazygit, vim); con `Shift` se selecciona texto como siempre
 - [x] Avisos: cuando Claude Code termina o pide algo (o un programa hace sonar la campana) y no lo estás mirando, su pestaña muestra un punto y el icono de la barra de tareas parpadea
@@ -46,7 +47,6 @@ webview.
 
 ### Después (cuando no quede nada pendiente arriba)
 
-- [ ] Fondo de la terminal transparente, con la opacidad en los ajustes
 - [ ] Decidir si la configuración pasa de TOML a JSON: hoy cuesta saber cómo añadir una opción
 - [ ] Documentación en HTML de la terminal, como la de cualquier programa
 - [ ] Instalación explicada para cada sistema (Windows, macOS, Linux), con un comando: `curl`, `brew`, `winget`… Antes hay que publicar versiones descargables, también para macOS y Linux

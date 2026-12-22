@@ -23,6 +23,7 @@ size = 9.75                     # en puntos: 9.75 pt = 13 px, el tamaño de Warp
 padding = 16.0
 width = 1000
 height = 640
+opacity = 100                   # fondo transparente (con backend = "cpu"): menos de 100 deja ver lo que hay detrás; el texto no cambia
 
 [scrollback]
 lines = 10000

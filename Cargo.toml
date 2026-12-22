@@ -39,7 +39,9 @@ pulldown-cmark = { version = "0.13", default-features = false }
 raw-window-handle = "0.6"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
-softbuffer = "0.4"
+# Not released yet (0.4.8 is the last one): it is what lets the desktop show
+# through the window on macOS and Wayland. Back to crates.io once it is.
+softbuffer = { git = "https://github.com/rust-windowing/softbuffer", rev = "9a7c9caf4ac29a8ae361d68c9a5babb97e36dc70" }
 thiserror = "2"
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 # Already in toml; used to change a setting and keep the rest of the file.

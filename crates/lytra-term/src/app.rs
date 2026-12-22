@@ -494,6 +494,13 @@ impl App {
             .with_decorations(false)
             // Shown after the first frame, to avoid a white flash.
             .with_visible(false);
+        let backend = match self.config.renderer.backend {
+            RendererBackend::Cpu => BackendKind::Cpu,
+            RendererBackend::Gpu => BackendKind::Gpu,
+        };
+        // Only possible from the start, so also for a solid background: it may
+        // be changed later in the settings.
+        let attributes = attributes.with_transparent(backend == BackendKind::Cpu);
         #[cfg(windows)]
         let attributes = {
             use winit::platform::windows::{
@@ -516,10 +523,6 @@ impl App {
             Arc::new(event_loop.create_window(attributes).context("could not create the window")?);
 
         let size = window.inner_size();
-        let backend = match self.config.renderer.backend {
-            RendererBackend::Cpu => BackendKind::Cpu,
-            RendererBackend::Gpu => BackendKind::Gpu,
-        };
         let renderer = Renderer::new(
             Arc::clone(&window) as Arc<dyn lytra_term_render::WindowTarget>,
             PixelSize::new(size.width, size.height),
@@ -1467,7 +1470,8 @@ impl App {
         let size = ui.renderer.size();
         let window_area = Rect::new(0.0, 0.0, size.width as f32, size.height as f32);
         let mut ime_area = None;
-        ui.renderer.render(theme.background, |p: &mut Painter<'_>| {
+        let opacity = f32::from(self.config.window.opacity) / 100.0;
+        ui.renderer.render(theme.background, opacity, |p: &mut Painter<'_>| {
             if let Some(settings) = settings {
                 settings.paint(p, theme, content, scale);
                 // It may be scrolled under the title bar.

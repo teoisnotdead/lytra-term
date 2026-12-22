@@ -22,6 +22,7 @@
 # padding = 16.0                # espacio alrededor del texto
 # width = 1000                  # tamaño al abrir
 # height = 640
+# opacity = 100                 # fondo transparente: menos de 100 deja ver lo que hay detrás; el texto no cambia
 
 [scrollback]
 # lines = 10000                 # líneas que se guardan hacia arriba
