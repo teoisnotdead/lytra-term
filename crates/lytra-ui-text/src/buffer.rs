@@ -2,8 +2,13 @@
 //!
 //! Every change goes through one primitive, [`Buffer::replace`], which also
 //! records what undoes it. Pure state, no drawing.
+//!
+//! The cursor moves by what a person takes for one character (a grapheme
+//! cluster), however many `char`s it is made of: a letter and its accent, a
+//! flag, a family of emojis.
 
 use std::cmp::Ordering;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 use unicode_width::UnicodeWidthChar;
 
 /// Width of a tab, in columns.
@@ -193,14 +198,14 @@ impl Buffer {
         let line = line.min(self.lines.len() - 1);
         let text = &self.lines[line];
         let mut width = 0;
-        for (i, ch) in text.char_indices() {
-            let next = advance(width, ch);
+        for (i, cluster) in text.grapheme_indices(true) {
+            let next = cluster.chars().fold(width, advance);
             // Past the middle of the character: after it.
             if column < next && column * 2 < width + next {
                 return Pos::new(line, i);
             }
             if column < next {
-                return Pos::new(line, i + ch.len_utf8());
+                return Pos::new(line, i + cluster.len());
             }
             width = next;
         }
@@ -269,7 +274,7 @@ impl Buffer {
     pub fn insert(&mut self, text: &str) {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
-        let typing = !text.contains('\n') && text.chars().count() == 1;
+        let typing = !text.contains('\n') && text.graphemes(true).count() == 1;
         self.replace(start, end, &text, typing);
     }
 
@@ -381,11 +386,7 @@ impl Buffer {
     /// start (a drag, or Shift+click).
     pub fn set_cursor(&mut self, pos: Pos, select: bool) {
         let line = pos.line.min(self.lines.len() - 1);
-        let text = &self.lines[line];
-        let mut col = pos.col.min(text.len());
-        while !text.is_char_boundary(col) {
-            col -= 1;
-        }
+        let col = boundary(&self.lines[line], pos.col);
         if select {
             self.anchor.get_or_insert(self.cursor);
         } else {
@@ -406,22 +407,15 @@ impl Buffer {
         self.set_cursor(pos, false);
         let pos = self.cursor;
         let text = &self.lines[pos.line];
-        let class_at = |i: usize| text[i..].chars().next().map(class);
+        let (before, after) = text.split_at(pos.col);
         let Some(here) =
-            class_at(pos.col).or_else(|| text[..pos.col].chars().next_back().map(class))
+            after.graphemes(true).next().or_else(|| before.graphemes(true).next_back())
         else {
             return;
         };
-        let start = text[..pos.col]
-            .char_indices()
-            .rev()
-            .take_while(|(_, c)| class(*c) == here)
-            .last()
-            .map_or(pos.col, |(i, _)| i);
-        let end = text[pos.col..]
-            .char_indices()
-            .find(|(_, c)| class(*c) != here)
-            .map_or(text.len(), |(i, _)| pos.col + i);
+        let here = class(here);
+        let start = run_start(before, here);
+        let end = pos.col + run_end(after, here);
         self.anchor = Some(Pos::new(pos.line, start));
         self.cursor = Pos::new(pos.line, end);
     }
@@ -434,36 +428,23 @@ impl Buffer {
             Motion::Left if from.col == 0 && from.line > 0 => {
                 Pos::new(from.line - 1, self.lines[from.line - 1].len())
             }
-            Motion::Left => {
-                let len = text[..from.col].chars().next_back().map_or(0, char::len_utf8);
-                Pos::new(from.line, from.col - len)
-            }
+            Motion::Left => Pos::new(from.line, previous_boundary(text, from.col)),
             Motion::Right if from.col == text.len() && from.line < last_line => {
                 Pos::new(from.line + 1, 0)
             }
-            Motion::Right => {
-                let len = text[from.col..].chars().next().map_or(0, char::len_utf8);
-                Pos::new(from.line, from.col + len)
-            }
+            Motion::Right => Pos::new(from.line, next_boundary(text, from.col)),
             Motion::WordLeft if from.col == 0 => self.moved(from, Motion::Left),
             Motion::WordLeft => {
                 // Skip spaces, then the run of one kind of character.
-                let before = &text[..from.col];
-                let trimmed = before.trim_end_matches(char::is_whitespace);
-                let kind = trimmed.chars().next_back().map(class);
-                let start = trimmed
-                    .char_indices()
-                    .rev()
-                    .take_while(|(_, c)| Some(class(*c)) == kind)
-                    .last()
-                    .map_or(trimmed.len(), |(i, _)| i);
-                Pos::new(from.line, start)
+                let before = text[..from.col].trim_end_matches(char::is_whitespace);
+                let kind = before.graphemes(true).next_back().map(class);
+                Pos::new(from.line, kind.map_or(0, |kind| run_start(before, kind)))
             }
             Motion::WordRight if from.col == text.len() => self.moved(from, Motion::Right),
             Motion::WordRight => {
                 let after = &text[from.col..];
-                let kind = after.chars().next().map(class);
-                let run = after.find(|c| Some(class(c)) != kind).unwrap_or(after.len());
+                let kind = after.graphemes(true).next().map(class);
+                let run = kind.map_or(0, |kind| run_end(after, kind));
                 let rest = &after[run..];
                 let spaces = rest.len() - rest.trim_start_matches(char::is_whitespace).len();
                 Pos::new(from.line, from.col + run + spaces)
@@ -488,7 +469,10 @@ enum Class {
     Other,
 }
 
-fn class(c: char) -> Class {
+/// That of a character, by the `char` it starts with: an accent after a
+/// letter does not end the word.
+fn class(cluster: &str) -> Class {
+    let c = cluster.chars().next().unwrap_or(' ');
     if c.is_whitespace() {
         Class::Space
     } else if c.is_alphanumeric() || c == '_' {
@@ -496,6 +480,43 @@ fn class(c: char) -> Class {
     } else {
         Class::Other
     }
+}
+
+/// Where the characters of kind `kind` that end `text` start.
+fn run_start(text: &str, kind: Class) -> usize {
+    let run = text.grapheme_indices(true).rev().take_while(|(_, cluster)| class(cluster) == kind);
+    run.last().map_or(text.len(), |(at, _)| at)
+}
+
+/// Where the characters of kind `kind` that start `text` end.
+fn run_end(text: &str, kind: Class) -> usize {
+    let other = text.grapheme_indices(true).find(|(_, cluster)| class(cluster) != kind);
+    other.map_or(text.len(), |(at, _)| at)
+}
+
+/// The end of the character of `text` before `at`, or `at` between two.
+fn boundary(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    match GraphemeCursor::new(at, text.len(), true).is_boundary(text, 0) {
+        Ok(false) => previous_boundary(text, at),
+        _ => at,
+    }
+}
+
+/// Where the character of `text` before `at` starts. With the whole text at
+/// hand, looking for it does not fail.
+fn previous_boundary(text: &str, at: usize) -> usize {
+    let found = GraphemeCursor::new(at, text.len(), true).prev_boundary(text, 0);
+    found.ok().flatten().unwrap_or(0)
+}
+
+/// Where the character of `text` after `at` ends.
+fn next_boundary(text: &str, at: usize) -> usize {
+    let found = GraphemeCursor::new(at, text.len(), true).next_boundary(text, 0);
+    found.ok().flatten().unwrap_or(text.len())
 }
 
 /// Where text inserted at `start` ends.
@@ -683,6 +704,123 @@ mod tests {
         assert_eq!(text(&b), "ao ñ");
         b.select_word(Pos::new(0, 4));
         assert_eq!(b.selected_text().as_deref(), Some("ñ"));
+    }
+
+    /// Each is one character for a person: a family, a skin tone, a flag, a
+    /// heart in color, an accent of its own, a Korean syllable in parts.
+    const CLUSTERS: [&str; 6] = [
+        "👨\u{200d}👩\u{200d}👧",
+        "👍\u{1f3fd}",
+        "🇨🇱",
+        "❤\u{fe0f}",
+        "e\u{301}",
+        "\u{1112}\u{1161}\u{11ab}",
+    ];
+
+    #[test]
+    fn what_looks_like_one_character_is_one() {
+        for cluster in CLUSTERS {
+            let line = format!("a{cluster}{cluster}b");
+            let ends = [1, 1 + cluster.len(), 1 + 2 * cluster.len()];
+            let mut b = Buffer::from_text(&line);
+            for end in ends {
+                b.move_cursor(Motion::Right, false);
+                assert_eq!(b.cursor().col, end, "right over {cluster}");
+            }
+            b.move_cursor(Motion::Left, true);
+            assert_eq!(b.selected_text().as_deref(), Some(cluster));
+            b.set_cursor(Pos::new(0, ends[2]), false);
+            b.backspace(false);
+            assert_eq!(text(&b), format!("a{cluster}b"), "backspace");
+            b.move_cursor(Motion::Left, false);
+            b.delete(false);
+            assert_eq!(text(&b), "ab", "delete");
+            b.undo();
+            b.undo();
+            assert_eq!(text(&b), line, "undo");
+            b.redo();
+            b.redo();
+            assert_eq!(text(&b), "ab", "redo");
+        }
+    }
+
+    #[test]
+    fn the_cursor_never_lands_inside_a_character() {
+        for cluster in CLUSTERS {
+            let line = format!("a{cluster}b");
+            let end = 1 + cluster.len();
+            let mut b = Buffer::from_text(&line);
+            for col in 0..=line.len() + 3 {
+                b.set_cursor(Pos::new(0, col), false);
+                let expected = if (1..end).contains(&col) { 1 } else { col.min(line.len()) };
+                assert_eq!(b.cursor().col, expected, "{col} of {cluster}");
+            }
+            for column in 0..12 {
+                let col = b.pos_at_column(0, column).col;
+                assert!([0, 1, end, line.len()].contains(&col), "column {column} of {cluster}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_accent_of_its_own_does_not_end_a_word() {
+        let mut b = Buffer::from_text("un cafe\u{301}s frio");
+        b.select_word(Pos::new(0, 4));
+        assert_eq!(b.selected_text().as_deref(), Some("cafe\u{301}s"));
+        b.move_cursor(Motion::DocEnd, false);
+        b.move_cursor(Motion::WordLeft, false);
+        b.move_cursor(Motion::WordLeft, false);
+        assert_eq!(b.cursor().col, 3);
+        b.move_cursor(Motion::WordRight, false);
+        assert_eq!(b.cursor().col, "un cafe\u{301}s ".len());
+    }
+
+    #[test]
+    fn typing_the_parts_of_a_character_one_by_one() {
+        // Before an emoji, which the joiner glues to what is typed.
+        let mut b = Buffer::from_text("😀");
+        for part in ["👨", "\u{200d}", "👩"] {
+            b.insert(part);
+        }
+        assert_eq!(text(&b), "👨\u{200d}👩😀");
+        b.backspace(false);
+        assert_eq!(text(&b), "😀");
+        b.undo();
+        b.undo();
+        assert_eq!(text(&b), "😀", "the typing is one step");
+        assert!(!b.is_dirty());
+        b.move_cursor(Motion::End, false);
+        b.insert("e");
+        b.insert("\u{301}");
+        b.move_cursor(Motion::Left, false);
+        assert_eq!(b.cursor().col, "😀".len());
+    }
+
+    #[test]
+    fn undo_of_typing_pasting_and_replacing() {
+        let mut b = Buffer::from_text("");
+        for part in ["á", "ñ", "👨\u{200d}👩\u{200d}👧", "e\u{301}"] {
+            b.insert(part);
+        }
+        let typed = text(&b);
+        let long = "párrafo con 🇨🇱 y café\r\n".repeat(2000);
+        b.insert(&long);
+        let pasted = text(&b);
+        assert_eq!(b.lines().len(), 2001);
+        b.select_all();
+        b.insert("ü");
+        assert_eq!(text(&b), "ü");
+        b.undo();
+        assert_eq!(text(&b), pasted, "the replaced selection is back");
+        b.undo();
+        assert_eq!(text(&b), typed, "the paste is one step");
+        b.undo();
+        assert_eq!(text(&b), "");
+        assert!(!b.is_dirty());
+        for expected in [typed.as_str(), &pasted, "ü"] {
+            b.redo();
+            assert_eq!(text(&b), expected);
+        }
     }
 
     #[test]
