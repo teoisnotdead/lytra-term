@@ -41,11 +41,32 @@ impl Ord for Pos {
     }
 }
 
+/// How a line ends in the file. Each keeps its own: a file may mix them, and
+/// saving must not change the lines nobody touched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum End {
+    /// The last line, when no line break follows it.
+    #[default]
+    None,
+    Lf,
+    CrLf,
+}
+
+impl End {
+    fn text(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Lf => "\n",
+            Self::CrLf => "\r\n",
+        }
+    }
+}
+
 /// How the file stores its text, kept so saving does not change it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 struct Format {
-    crlf: bool,
-    final_newline: bool,
+    /// Of a new line, when none around it tells.
+    end: End,
     bom: bool,
     /// Indents with tabs rather than spaces.
     tabs: bool,
@@ -56,7 +77,10 @@ struct Format {
 struct Change {
     start: Pos,
     removed: String,
+    /// How the lines that `removed` broke ended.
+    removed_ends: Vec<End>,
     inserted: String,
+    inserted_ends: Vec<End>,
     cursor_before: Pos,
     cursor_after: Pos,
     /// Plain typing, which later typing may join.
@@ -86,6 +110,8 @@ pub enum Motion {
 #[derive(Debug)]
 pub struct Buffer {
     lines: Vec<String>,
+    /// How each of `lines` ends: only the last one may not.
+    ends: Vec<End>,
     cursor: Pos,
     /// The other end of the selection, when there is one.
     anchor: Option<Pos>,
@@ -103,17 +129,31 @@ impl Buffer {
     pub fn from_text(text: &str) -> Self {
         let bom = text.starts_with('\u{feff}');
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-        let crlf = text.contains("\r\n");
-        let final_newline = text.ends_with('\n');
-        let mut lines: Vec<String> =
-            text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l).to_owned()).collect();
-        if final_newline && lines.len() > 1 {
-            lines.pop();
+        let mut lines = Vec::new();
+        let mut ends = Vec::new();
+        for line in text.split_inclusive('\n') {
+            let (line, end) = match line.strip_suffix('\n') {
+                Some(line) => match line.strip_suffix('\r') {
+                    Some(line) => (line, End::CrLf),
+                    None => (line, End::Lf),
+                },
+                None => (line, End::None),
+            };
+            lines.push(line.to_owned());
+            ends.push(end);
         }
+        if lines.is_empty() {
+            lines.push(String::new());
+            ends.push(End::None);
+        }
+        let crlf = ends.iter().filter(|end| **end == End::CrLf).count();
+        let lf = ends.iter().filter(|end| **end == End::Lf).count();
+        let end = if crlf > lf { End::CrLf } else { End::Lf };
         let tabs = lines.iter().filter(|l| l.starts_with('\t')).count()
             > lines.iter().filter(|l| l.starts_with("  ")).count();
         Self {
             lines,
+            ends,
             cursor: Pos::default(),
             anchor: None,
             goal: None,
@@ -121,21 +161,22 @@ impl Buffer {
             redo: Vec::new(),
             next_id: 1,
             saved_id: 0,
-            format: Format { crlf, final_newline, bom, tabs },
+            format: Format { end, bom, tabs },
         }
     }
 
-    /// The text as the file stores it: same line endings, final newline and
-    /// byte order mark as when it was read.
+    /// The text as the file stores it: with the byte order mark it had, and
+    /// each line ending as it did.
     pub fn to_text(&self) -> String {
-        let eol = if self.format.crlf { "\r\n" } else { "\n" };
-        let mut text = String::new();
+        let breaks = 2 * self.lines.len() + '\u{feff}'.len_utf8();
+        let mut text =
+            String::with_capacity(self.lines.iter().map(String::len).sum::<usize>() + breaks);
         if self.format.bom {
             text.push('\u{feff}');
         }
-        text.push_str(&self.lines.join(eol));
-        if self.format.final_newline {
-            text.push_str(eol);
+        for (line, end) in self.lines.iter().zip(&self.ends) {
+            text.push_str(line);
+            text.push_str(end.text());
         }
         text
     }
@@ -214,9 +255,17 @@ impl Buffer {
 
     // --- Changing ----------------------------------------------------------
 
-    /// Replaces the text between `start` and `end` with `text`; returns where
-    /// the new text ends. The primitive every change goes through.
-    fn splice(&mut self, start: Pos, end: Pos, text: &str) -> Pos {
+    /// How a line broken at `line` ends: like that one, or like the one above
+    /// when it is the last.
+    fn end_at(&self, line: usize) -> End {
+        let around = [Some(line), line.checked_sub(1)].into_iter().flatten();
+        around.map(|line| self.ends[line]).find(|end| *end != End::None).unwrap_or(self.format.end)
+    }
+
+    /// Replaces the text between `start` and `end` with `text`, whose lines
+    /// end with `ends`; returns where the new text ends. The primitive every
+    /// change goes through.
+    fn splice(&mut self, start: Pos, end: Pos, text: &str, ends: &[End]) -> Pos {
         let suffix = self.lines[end.line][end.col..].to_owned();
         let mut new_lines = text.split('\n');
         let first = new_lines.next().unwrap_or_default();
@@ -231,14 +280,18 @@ impl Buffer {
         };
         let removed_lines = end.line - start.line;
         self.lines.splice(start.line + 1..=start.line + removed_lines, rest);
+        // That of the last line stays: what is after the change still ends so.
+        self.ends.splice(start.line..end.line, ends.iter().copied());
         self.lines[end_pos.line].push_str(&suffix);
         end_pos
     }
 
     fn replace(&mut self, start: Pos, end: Pos, text: &str, typing: bool) {
         let removed = self.text_between(start, end);
+        let removed_ends = self.ends[start.line..end.line].to_vec();
+        let inserted_ends = vec![self.end_at(start.line); text.matches('\n').count()];
         let cursor_before = self.cursor;
-        let cursor_after = self.splice(start, end, text);
+        let cursor_after = self.splice(start, end, text, &inserted_ends);
         self.cursor = cursor_after;
         self.anchor = None;
         self.goal = None;
@@ -262,7 +315,9 @@ impl Buffer {
         self.undo.push(Change {
             start,
             removed,
+            removed_ends,
             inserted: text.to_owned(),
+            inserted_ends,
             cursor_before,
             cursor_after,
             typing,
@@ -329,7 +384,7 @@ impl Buffer {
     pub fn undo(&mut self) {
         let Some(change) = self.undo.pop() else { return };
         let end = end_of(change.start, &change.inserted);
-        self.splice(change.start, end, &change.removed);
+        self.splice(change.start, end, &change.removed, &change.removed_ends);
         self.cursor = change.cursor_before;
         self.anchor = None;
         self.goal = None;
@@ -339,7 +394,7 @@ impl Buffer {
     pub fn redo(&mut self) {
         let Some(change) = self.redo.pop() else { return };
         let end = end_of(change.start, &change.removed);
-        self.splice(change.start, end, &change.inserted);
+        self.splice(change.start, end, &change.inserted, &change.inserted_ends);
         self.cursor = change.cursor_after;
         self.anchor = None;
         self.goal = None;
@@ -590,6 +645,62 @@ mod tests {
         for original in ["a\r\nb\r\n", "a\nb", "\u{feff}x\n", "", "solo"] {
             assert_eq!(Buffer::from_text(original).to_text(), original);
         }
+    }
+
+    #[test]
+    fn a_file_that_mixes_line_endings_keeps_each_one() {
+        // Every text of up to six of these, whatever it looks like.
+        const PARTS: [&str; 4] = ["a", "\n", "\r\n", "\r"];
+        for length in 0..=6_u32 {
+            for mut n in 0..PARTS.len().pow(length) {
+                let mut original = String::new();
+                for _ in 0..length {
+                    original.push_str(PARTS[n % PARTS.len()]);
+                    n /= PARTS.len();
+                }
+                let b = Buffer::from_text(&original);
+                assert_eq!(b.to_text(), original);
+                assert_eq!(b.lines.len(), b.ends.len());
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_line_ends_like_the_ones_around_it() {
+        let mut b = Buffer::from_text("a\nb\r\nc");
+        for (line, expected) in [(0, "a\n\nb\r\nc"), (1, "a\nb\r\n\r\nc"), (2, "a\nb\r\nc\r\n")] {
+            b.set_cursor(Pos::new(line, 1), false);
+            b.newline();
+            assert_eq!(b.to_text(), expected);
+            b.undo();
+            assert_eq!(b.to_text(), "a\nb\r\nc");
+        }
+        // With nothing around it, like most of the file did.
+        let mut b = Buffer::from_text("a\r\nb");
+        b.select_all();
+        b.insert("x");
+        b.insert("\n");
+        assert_eq!(b.to_text(), "x\r\n");
+    }
+
+    #[test]
+    fn undo_gives_back_the_line_endings() {
+        let original = "a\r\nb\nc\r\nd\n";
+        let mut b = Buffer::from_text(original);
+        b.set_cursor(Pos::new(0, 1), false);
+        b.set_cursor(Pos::new(3, 0), true);
+        b.insert("-");
+        assert_eq!(b.to_text(), "a-d\n");
+        b.undo();
+        assert_eq!(b.to_text(), original);
+        b.redo();
+        assert_eq!(b.to_text(), "a-d\n");
+        b.undo();
+        b.select_all();
+        b.insert("x\ny");
+        assert_eq!(b.to_text(), "x\r\ny\n", "the last line still ends as it did");
+        b.undo();
+        assert_eq!(b.to_text(), original);
     }
 
     #[test]
