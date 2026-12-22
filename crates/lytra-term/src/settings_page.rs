@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use lytra_term_config::{Config, RendererBackend, Setting, Theme};
+use lytra_term_config::{BUILTIN_THEMES, Config, RendererBackend, Setting, Theme};
 use lytra_term_core::{Rect, Rgb};
 use lytra_term_render::{FontKind, Painter, TextStyle};
 use lytra_term_terminal::{InstalledShell, ShellCommand};
@@ -77,7 +77,8 @@ struct Row {
 
 #[derive(Debug)]
 enum Control {
-    /// Themes, each with a picture of it.
+    /// Themes, each with a picture of it, and one more card to create
+    /// another.
     Cards {
         cards: Vec<(String, Theme)>,
         selected: Option<usize>,
@@ -106,6 +107,10 @@ pub enum Hit {
     OpenFile,
     /// A theme: row and card.
     Card(usize, usize),
+    /// The pencil of a theme of the user's: row and card.
+    EditCard(usize, usize),
+    /// The card that creates a theme.
+    NewCard(usize),
     /// The button of a list, or a switch.
     Control(usize),
     Less(usize),
@@ -121,6 +126,10 @@ pub enum Hit {
 pub enum Outcome {
     Change(Setting),
     OpenFile,
+    /// A new theme, a copy of the one in use.
+    CreateTheme,
+    /// Opens the file of the theme with this name.
+    EditTheme(String),
 }
 
 /// The open list.
@@ -151,6 +160,7 @@ struct RowRects {
     heading: Option<Rect>,
     row: Rect,
     control: Rect,
+    /// The themes, and the card to create another at the end.
     cards: Vec<Rect>,
 }
 
@@ -219,7 +229,12 @@ fn rows(catalog: &Catalog, now: &Current<'_>) -> Vec<Row> {
 
     let integration = config.shell.integration;
     vec![
-        row(Some("Appearance"), "Theme", "Colors of the terminal and the window", themes),
+        row(
+            Some("Appearance"),
+            "Theme",
+            "New theme makes a copy of the one in use, for you to change",
+            themes,
+        ),
         row(None, "Font", "Monospace fonts installed on this computer", fonts),
         row(None, "Font size", "Also with Ctrl + mouse wheel", size),
         row(None, "Margin", "Space around the text of the terminal", padding),
@@ -338,8 +353,20 @@ fn thousands(n: usize) -> String {
     out
 }
 
-/// A theme's file name as a title.
+/// Whether the theme called `name` is one of the user's, with a file to edit.
+fn is_own(name: &str) -> bool {
+    !BUILTIN_THEMES.contains(&name)
+}
+
+/// Where the pencil of a card is.
+fn pencil_rect(card: Rect, scale: f32) -> Rect {
+    let side = (CARD_NAME_HEIGHT * scale).round();
+    Rect::new(card.x + card.w - side, card.y + card.h - side, side, side)
+}
+
+/// A theme's file name as a title: `my-theme` is "My theme".
 fn title_case(name: &str) -> String {
+    let name = name.replace(['-', '_'], " ");
     let mut chars = name.chars();
     chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
@@ -398,8 +425,9 @@ impl SettingsPage {
                     let (column, line) = ((i % columns) as f32, (i / columns) as f32);
                     Rect::new(x + column * (w + gap), y + s(CARDS_TOP) + line * (h + gap), w, h)
                 };
-                rects.cards = (0..cards.len()).map(at).collect();
-                let lines = cards.len().div_ceil(columns) as f32;
+                let count = cards.len() + 1;
+                rects.cards = (0..count).map(at).collect();
+                let lines = count.div_ceil(columns) as f32;
                 rects.row = Rect::new(x, y, width, s(CARDS_TOP) + lines * (h + gap) + s(6.0));
             } else {
                 rects.row = Rect::new(x, y, width, s(ROW_HEIGHT));
@@ -454,8 +482,18 @@ impl SettingsPage {
             return Some(Hit::OpenFile);
         }
         self.rows.iter().zip(&layout.rows).enumerate().find_map(|(i, (row, rects))| {
-            if let Some(card) = rects.cards.iter().position(|card| card.contains(x, y)) {
-                return Some(Hit::Card(i, card));
+            if let Some(at) = rects.cards.iter().position(|card| card.contains(x, y))
+                && let Control::Cards { cards, .. } = &row.control
+            {
+                return Some(match cards.get(at) {
+                    None => Hit::NewCard(i),
+                    Some((name, _))
+                        if is_own(name) && pencil_rect(rects.cards[at], scale).contains(x, y) =>
+                    {
+                        Hit::EditCard(i, at)
+                    }
+                    Some(_) => Hit::Card(i, at),
+                });
             }
             if !rects.control.contains(x, y) {
                 return None;
@@ -504,6 +542,8 @@ impl SettingsPage {
         match pressed {
             Hit::OpenFile => Some(Outcome::OpenFile),
             Hit::Card(row, card) => self.pick_card(row, card),
+            Hit::EditCard(row, card) => self.edit_card(row, card),
+            Hit::NewCard(_) => Some(Outcome::CreateTheme),
             Hit::Less(row) => self.step(row, false),
             Hit::More(row) => self.step(row, true),
             Hit::Control(row) => self.use_control(row),
@@ -518,12 +558,18 @@ impl SettingsPage {
         Some(Outcome::Change(Setting::Theme(name.clone())))
     }
 
+    fn edit_card(&self, row: usize, card: usize) -> Option<Outcome> {
+        let Control::Cards { cards, .. } = &self.rows.get(row)?.control else { return None };
+        cards.get(card).map(|(name, _)| Outcome::EditTheme(name.clone()))
+    }
+
     fn step(&self, row: usize, up: bool) -> Option<Outcome> {
         let Control::Stepper { less, more, .. } = &self.rows.get(row)?.control else { return None };
         if up { more.clone() } else { less.clone() }.map(Outcome::Change)
     }
 
-    /// Opens a list or flips a switch.
+    /// Opens a list, flips a switch, or edits the theme in use: a copy of it,
+    /// when it is not the user's.
     fn use_control(&mut self, row: usize) -> Option<Outcome> {
         match &self.rows.get(row)?.control {
             Control::Choice { options, selected } => {
@@ -533,7 +579,11 @@ impl SettingsPage {
                 None
             }
             Control::Switch { toggled, .. } => Some(Outcome::Change(toggled.clone())),
-            _ => None,
+            Control::Cards { cards, selected } => {
+                let own = selected.and_then(|card| cards.get(card)).filter(|(n, _)| is_own(n));
+                Some(own.map_or(Outcome::CreateTheme, |(name, _)| Outcome::EditTheme(name.clone())))
+            }
+            Control::Stepper { .. } => None,
         }
     }
 
@@ -749,11 +799,20 @@ impl SettingsPage {
             Control::Cards { cards, selected } => {
                 for (i, ((name, card), rect)) in cards.iter().zip(&rects.cards).enumerate() {
                     let picked = *selected == Some(i);
-                    let hovered = self.hover == Some(Hit::Card(index, i));
+                    let on_pencil = self.hover == Some(Hit::EditCard(index, i));
+                    let hovered = on_pencil || self.hover == Some(Hit::Card(index, i));
                     if picked && self.focus == Some(index) {
                         ring(p, theme, *rect, s(RADIUS), scale);
                     }
                     paint_card(p, theme, *rect, scale, name, card, picked, hovered);
+                    if is_own(name) {
+                        let color = if on_pencil { theme.foreground } else { theme.muted };
+                        icons::pencil(p, pencil_rect(*rect, scale), s(13.0), color);
+                    }
+                }
+                if let Some(rect) = rects.cards.get(cards.len()) {
+                    let hovered = self.hover == Some(Hit::NewCard(index));
+                    paint_new_card(p, theme, *rect, scale, hovered);
                 }
             }
             Control::Choice { options, selected } => {
@@ -818,6 +877,7 @@ impl SettingsPage {
     fn paint_list(&self, p: &mut Painter<'_>, theme: &Theme, layout: &Layout, scale: f32) {
         let s = |v: f32| (v * scale).round();
         let (Some((rect, shown)), Some(list)) = (layout.list, self.list) else { return };
+        let shade = if theme.is_light() { 0.03 } else { 0.08 };
         for i in 1..=4 {
             let grow = s(i as f32 * 2.0);
             let shadow = Rect::new(
@@ -826,7 +886,7 @@ impl SettingsPage {
                 rect.w + 2.0 * grow,
                 rect.h + 2.0 * grow,
             );
-            p.rounded_rect(shadow, s(RADIUS) + grow, Rgb::default(), 0.08);
+            p.rounded_rect(shadow, s(RADIUS) + grow, Rgb::default(), shade);
         }
         let fill = theme.background.mix(theme.surface, 0.8);
         let edge = theme.border.mix(theme.foreground, 0.15);
@@ -948,7 +1008,24 @@ fn paint_card(
     let font = if picked { FontKind::UiBold } else { FontKind::Ui };
     let style = TextStyle { font, size: s(12.5), color: theme.foreground };
     let y = bottom + ((name_h - p.line_height(style)) / 2.0).round();
-    p.text_clipped(x, y, &title_case(name), style, rect.w - s(20.0));
+    let pencil = if is_own(name) { pencil_rect(rect, scale).w } else { s(10.0) };
+    p.text_clipped(x, y, &title_case(name), style, rect.w - s(10.0) - pencil);
+}
+
+/// The card that creates a theme: a plus, and what it does below.
+fn paint_new_card(p: &mut Painter<'_>, theme: &Theme, rect: Rect, scale: f32, hovered: bool) {
+    let s = |v: f32| (v * scale).round();
+    button(p, theme, rect, scale, hovered);
+    let color = if hovered { theme.foreground } else { theme.muted };
+    let above = Rect { h: rect.h - s(CARD_NAME_HEIGHT), ..rect };
+    let (long, thin) = (s(18.0), s(1.5).max(1.0));
+    for (w, h) in [(long, thin), (thin, long)] {
+        let line = above.centered(w, h);
+        p.rect(line.x.round(), (line.y + s(4.0)).round(), w, h, color);
+    }
+    let name = Rect { y: above.y + above.h, h: s(CARD_NAME_HEIGHT), ..rect };
+    let style = TextStyle { font: FontKind::Ui, size: s(12.5), color: theme.foreground };
+    centered_text(p, name, "New theme", style);
 }
 
 #[cfg(test)]
@@ -1021,6 +1098,28 @@ mod tests {
         // Let go somewhere else: nothing.
         page.press(AREA, 1.0, cards[1].x + 5.0, cards[1].y + 5.0);
         assert_eq!(page.release(AREA, 1.0, cards[0].x + 5.0, cards[0].y + 5.0), None);
+    }
+
+    #[test]
+    fn themes_are_created_and_only_the_users_are_edited() {
+        let mut config = Config::default();
+        let mut page = page(&config);
+        page.catalog.themes.push(("my-theme".into(), Theme::default()));
+        update(&mut page, &config);
+        let cards = page.layout(AREA, 1.0).rows[0].cards.clone();
+        assert_eq!(cards.len(), 4, "three themes and the one to create another");
+        assert_eq!(click(&mut page, cards[3]), Some(Outcome::CreateTheme));
+        let edit = Outcome::EditTheme("my-theme".into());
+        assert_eq!(click(&mut page, pencil_rect(cards[2], 1.0)), Some(edit.clone()));
+        let picked = Outcome::Change(Setting::Theme("lytra".into()));
+        assert_eq!(click(&mut page, pencil_rect(cards[1], 1.0)), Some(picked), "no pencil");
+
+        // With the keyboard: a copy of a built-in one, or the user's own.
+        press_key(&mut page, NamedKey::ArrowDown);
+        assert_eq!(press_key(&mut page, NamedKey::Enter), Some(Outcome::CreateTheme));
+        config.theme_name = Some("my-theme".into());
+        update(&mut page, &config);
+        assert_eq!(press_key(&mut page, NamedKey::Enter), Some(edit));
     }
 
     #[test]
@@ -1160,6 +1259,7 @@ mod tests {
             [7, 1_000, 100_000].map(thousands).each_ref().map(String::as_str)
         );
         assert_eq!(title_case("lytra"), "Lytra");
+        assert_eq!(title_case("my-theme-2"), "My theme 2");
         let home = Path::new("home").join("me");
         assert_eq!(
             short_path(&home.join("code"), Some(&home)),

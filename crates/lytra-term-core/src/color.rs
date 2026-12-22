@@ -21,12 +21,6 @@ impl Rgb {
         Self::new((value >> 16) as u8, (value >> 8) as u8, value as u8)
     }
 
-    /// Scales every channel by `factor` (used for the "dim" text attribute).
-    pub fn scaled(self, factor: f32) -> Self {
-        let f = |c: u8| (f32::from(c) * factor).round().clamp(0.0, 255.0) as u8;
-        Self::new(f(self.r), f(self.g), f(self.b))
-    }
-
     /// This color seen through `other` laid on top at `amount` opacity
     /// (0 is `self`, 1 is `other`).
     pub fn mix(self, other: Self, amount: f32) -> Self {

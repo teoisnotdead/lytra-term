@@ -35,9 +35,10 @@ backend = "cpu"
 
 [theme]
 # Los temas son archivos en la carpeta "themes", junto a este archivo
-# (themes/<nombre>.toml). Vienen "dark" (por defecto) y "lytra" (fondo gris
-# azulado y acento violeta). Para hacer el tuyo, copia uno con otro nombre,
-# cambia sus colores y ponlo aquí: preset = "mio".
+# (themes/<nombre>.toml). Vienen "dark" (por defecto), "lytra" (fondo gris
+# azulado y acento violeta), "light" (claro) y "ember" (marrones cálidos y
+# acento naranja). Para hacer el tuyo, pulsa "New theme" en los ajustes, o copia
+# uno con otro nombre, cambia sus colores y ponlo aquí: preset = "mio".
 preset = "dark"
 # Un color puesto aquí reemplaza solo ese color del tema:
 # accent = "#19aad8"            # cursor y resaltados

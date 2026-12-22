@@ -352,9 +352,20 @@ impl Session {
         }
 
         out.blocks = blocks(&term, offset);
-        // The command line, right below each header, is drawn bold.
+        // Headers are a bit fainter than the text, whatever the theme (the
+        // integration cannot know its colors); the command line, right below
+        // each one, is drawn bold.
+        let faint = theme.foreground.mix(theme.background, HEADER_FAINT);
         let blocks = std::mem::take(&mut out.blocks);
         for block in &blocks {
+            for row in block.top..block.top + i32::from(block.header_rows) {
+                let Ok(row) = u16::try_from(row) else { continue };
+                for col in 0..self.grid.cols {
+                    if let Some(cell) = out.get_mut(col, row) {
+                        cell.fg = faint;
+                    }
+                }
+            }
             if let Ok(row) = u16::try_from(block.top + i32::from(block.header_rows)) {
                 for col in 0..self.grid.cols {
                     if let Some(cell) = out.get_mut(col, row) {
@@ -370,6 +381,8 @@ impl Session {
 /// Lines searched above and below the viewport for the headers of blocks
 /// that are only partly visible.
 const BLOCK_SCAN_LIMIT: i32 = 5000;
+/// How far the text of the headers goes towards the background.
+const HEADER_FAINT: f32 = 0.24;
 /// Rows a wrapped header may take, at most.
 const MAX_HEADER_ROWS: u16 = 8;
 

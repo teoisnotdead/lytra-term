@@ -6,8 +6,8 @@ use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb as VteRgb};
 use lytra_term_config::Theme;
 use lytra_term_core::Rgb;
 
-/// Brightness factor applied to "dim" (faint) text.
-const DIM_FACTOR: f32 = 0.66;
+/// How far "dim" (faint) text goes towards its background, dark or light.
+const DIM: f32 = 0.34;
 
 /// Levels of the 6x6x6 color cube used by palette entries 16..=231.
 const CUBE_LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
@@ -40,7 +40,7 @@ impl<'a> ColorResolver<'a> {
         let mut bg = self.resolve(cell.bg);
 
         if flags.contains(Flags::DIM) {
-            fg = fg.scaled(DIM_FACTOR);
+            fg = fg.mix(bg, DIM);
         }
         if flags.contains(Flags::INVERSE) {
             std::mem::swap(&mut fg, &mut bg);
@@ -71,7 +71,7 @@ impl<'a> ColorResolver<'a> {
         match named {
             NamedColor::Background => self.theme.background,
             NamedColor::Cursor => self.theme.accent,
-            NamedColor::DimForeground => self.theme.foreground.scaled(DIM_FACTOR),
+            NamedColor::DimForeground => self.theme.foreground.mix(self.theme.background, DIM),
             NamedColor::DimBlack
             | NamedColor::DimRed
             | NamedColor::DimGreen
@@ -79,7 +79,9 @@ impl<'a> ColorResolver<'a> {
             | NamedColor::DimBlue
             | NamedColor::DimMagenta
             | NamedColor::DimCyan
-            | NamedColor::DimWhite => self.theme.ansi(index - dim_base).scaled(DIM_FACTOR),
+            | NamedColor::DimWhite => {
+                self.theme.ansi(index - dim_base).mix(self.theme.background, DIM)
+            }
             _ => self.theme.foreground,
         }
     }

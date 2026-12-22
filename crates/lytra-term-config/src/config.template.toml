@@ -7,8 +7,9 @@
 
 [theme]
 # Los temas son archivos en la carpeta "themes", junto a este archivo.
-# Vienen "dark" y "lytra"; para hacer el tuyo, copia uno con otro nombre
-# (por ejemplo mio.toml), cambia sus colores y escribe aquí preset = "mio".
+# Vienen "dark", "lytra", "light" y "ember"; para hacer el tuyo, pulsa "New
+# theme" en los ajustes, o copia uno con otro nombre (por ejemplo mio.toml),
+# cambia sus colores y escribe aquí preset = "mio".
 # preset = "dark"
 # Un color puesto aquí reemplaza solo ese color del tema:
 # accent = "#19aad8"            # cursor y resaltados

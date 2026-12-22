@@ -13,6 +13,7 @@ mod edit;
 mod theme;
 mod watch;
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,9 @@ use theme::ThemeFile;
 /// Themes may start from other themes; deeper chains than this are taken
 /// for a loop.
 const MAX_THEME_DEPTH: usize = 8;
+
+/// Name of the themes the user creates; from the second on, with a number.
+const NEW_THEME: &str = "my-theme";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -285,6 +289,35 @@ impl Config {
             .collect()
     }
 
+    /// Writes `theme` to a new file in the themes folder next to the config
+    /// at `path`, for the user to change, and returns its name.
+    pub fn create_theme(path: &Path, theme: &Theme) -> Result<String, ConfigError> {
+        let dir = Self::themes_dir(path);
+        std::fs::create_dir_all(&dir)
+            .map_err(|source| ConfigError::Write { path: dir.clone(), source })?;
+        let mut number = 1;
+        loop {
+            let name = match number {
+                1 => NEW_THEME.to_owned(),
+                n => format!("{NEW_THEME}-{n}"),
+            };
+            let file = Self::theme_path(path, &name);
+            // Never over a file that is there.
+            let written = std::fs::File::create_new(&file)
+                .and_then(|mut file| file.write_all(theme.to_theme_file(&name).as_bytes()));
+            match written {
+                Ok(()) => return Ok(name),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => number += 1,
+                Err(source) => return Err(ConfigError::Write { path: file, source }),
+            }
+        }
+    }
+
+    /// The file of the theme called `name`, for the config at `path`.
+    pub fn theme_path(path: &Path, name: &str) -> PathBuf {
+        Self::themes_dir(path).join(format!("{name}.toml"))
+    }
+
     /// Writes a config file at `path` with every setting listed, commented
     /// out, unless there is one already.
     pub fn create_if_missing(path: &Path) -> std::io::Result<()> {
@@ -487,8 +520,28 @@ mod tests {
         write(&themes.join("dark.toml"), "background = \"#202020\"\n");
         let found = Config::themes(&config);
         let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["dark", "lytra", "mine"]);
+        assert_eq!(names, ["dark", "lytra", "light", "ember", "mine"]);
         assert_eq!(found[0].1.background, lytra_term_core::Rgb::hex(0x202020), "its file");
+    }
+
+    #[test]
+    fn a_new_theme_is_a_copy_with_a_name_of_its_own() {
+        let config = temp_config("new-theme");
+        std::fs::remove_dir_all(Config::themes_dir(&config)).expect("remove");
+        let mut theme = Theme::builtin("ember").expect("built in");
+        theme.accent = lytra_term_core::Rgb::hex(0x00ff00);
+        assert_eq!(Config::create_theme(&config, &theme).expect("created"), "my-theme");
+        assert_eq!(
+            Config::create_theme(&config, &Theme::default()).expect("created"),
+            "my-theme-2"
+        );
+        let found = Config::themes(&config);
+        assert_eq!(
+            found[BUILTIN_THEMES.len()..],
+            [("my-theme".to_owned(), theme.clone()), ("my-theme-2".to_owned(), Theme::default())]
+        );
+        let picked = Config::change(&config, &Setting::Theme("my-theme".into())).expect("valid");
+        assert_eq!(picked.theme, theme);
     }
 
     #[test]

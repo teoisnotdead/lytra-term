@@ -151,6 +151,16 @@ pub fn chevron(p: &mut Painter<'_>, rect: Rect, size: f32, open: bool, color: Rg
     }
 }
 
+/// A pencil, its tip at the bottom left.
+pub fn pencil(p: &mut Painter<'_>, rect: Rect, size: f32, color: Rgb) {
+    let g = Grid::new(rect, size);
+    let corners = [(2.5, 13.5), (3.3, 9.9), (10.6, 2.6), (13.4, 5.4), (6.1, 12.7), (2.5, 13.5)];
+    for ends in corners.windows(2) {
+        line(p, &g, ends[0], ends[1], color);
+    }
+    line(p, &g, (8.6, 4.6), (11.4, 7.4), color);
+}
+
 /// An arrow pointing up, or down when not `up`: for key hints.
 pub fn arrow(p: &mut Painter<'_>, rect: Rect, size: f32, up: bool, color: Rgb) {
     let g = Grid::new(rect, size);

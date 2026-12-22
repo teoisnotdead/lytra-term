@@ -16,7 +16,7 @@ webview.
 - [x] Pestañas (barra clicable, `+`), historial con rueda del ratón, selección y copiar/pegar
 - [x] Configuración TOML que se aplica al guardar, sin reiniciar; los errores se muestran en la ventana
 - [x] Ajustes en una pestaña (engranaje o `Ctrl+,`): tema, fuente, terminal (las que haya instaladas), carpeta inicial, historial, tamaño de la ventana… Cada cambio se aplica al momento y se escribe en `config.toml` sin tocar el resto del archivo, que se puede seguir editando a mano
-- [x] Temas como archivos en `%APPDATA%\lytra-term\themes\` (`dark` y `lytra` incluidos): copia uno, cámbialo y elígelo con `[theme] preset = "nombre"`
+- [x] Temas como archivos en `%APPDATA%\lytra-term\themes\` (`dark`, `lytra`, `light` y `ember` incluidos). "New theme", en los ajustes, hace una copia del que usas y la abre junto a la terminal: al guardar se ven los colores nuevos. El lápiz de su tarjeta la vuelve a abrir
 - [x] Paneles divididos: cada uno con su shell y su caja de entrada; clic o `Alt+flechas` para cambiar, arrastrar la línea para redimensionar
 - [x] Clics, arrastre y rueda del ratón para los programas que los piden (Claude Code, lazygit, vim); con `Shift` se selecciona texto como siempre
 - [x] Avisos: cuando Claude Code termina o pide algo (o un programa hace sonar la campana) y no lo estás mirando, su pestaña muestra un punto y el icono de la barra de tareas parpadea
@@ -46,7 +46,6 @@ webview.
 
 ### Después (cuando no quede nada pendiente arriba)
 
-- [ ] Dos temas incluidos más, y "crear otro tema" desde los ajustes: hace una copia del actual para que cada uno la cambie a su gusto
 - [ ] Fondo de la terminal transparente, con la opacidad en los ajustes
 - [ ] Decidir si la configuración pasa de TOML a JSON: hoy cuesta saber cómo añadir una opción
 - [ ] Documentación en HTML de la terminal, como la de cualquier programa

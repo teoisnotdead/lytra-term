@@ -39,6 +39,13 @@ impl Theme {
             _ => self.foreground,
         }
     }
+
+    /// Whether the background is light, for shadows and shades, which are
+    /// softer on one.
+    pub fn is_light(&self) -> bool {
+        let Rgb { r, g, b } = self.background;
+        u32::from(r) + u32::from(g) + u32::from(b) > 3 * 128
+    }
 }
 
 impl Default for Theme {
@@ -79,7 +86,7 @@ impl Default for Theme {
 }
 
 /// Names of the themes built into Lytra Term.
-pub const BUILTIN_THEMES: [&str; 2] = ["dark", "lytra"];
+pub const BUILTIN_THEMES: [&str; 4] = ["dark", "lytra", "light", "ember"];
 
 impl Theme {
     /// The built-in theme called `name`.
@@ -87,6 +94,8 @@ impl Theme {
         match name {
             "dark" => Some(Self::default()),
             "lytra" => Some(Self::lytra()),
+            "light" => Some(Self::light()),
+            "ember" => Some(Self::ember()),
             _ => None,
         }
     }
@@ -129,37 +138,131 @@ impl Theme {
         }
     }
 
+    /// Dark text on a near-white background. "White" and the bright colors
+    /// are dark enough to be read on it: programs print text in them.
+    fn light() -> Self {
+        Self {
+            foreground: Rgb::hex(0x24272e),
+            background: Rgb::hex(0xfafafa),
+            accent: Rgb::hex(0x0b7fab),
+            selection: Rgb::hex(0xc5e2ef),
+            muted: Rgb::hex(0x666c78),
+            border: Rgb::hex(0xdcdee3),
+            surface: Rgb::hex(0xe8eaee),
+            danger: Rgb::hex(0xc42b1c),
+            error_background: Rgb::hex(0xfbe9e7),
+            normal: [
+                Rgb::hex(0x3b404a),
+                Rgb::hex(0xc0362c),
+                Rgb::hex(0x2f7d32),
+                Rgb::hex(0x8f6400),
+                Rgb::hex(0x1f63c4),
+                Rgb::hex(0x9a3aa8),
+                Rgb::hex(0x0b7285),
+                Rgb::hex(0x5f6672),
+            ],
+            bright: [
+                Rgb::hex(0x737a87),
+                Rgb::hex(0xd0453a),
+                Rgb::hex(0x37863a),
+                Rgb::hex(0x9c6d00),
+                Rgb::hex(0x2f74d8),
+                Rgb::hex(0xad4dbb),
+                Rgb::hex(0x0f7f94),
+                Rgb::hex(0x3a3f49),
+            ],
+        }
+    }
+
+    /// Warm browns with an orange accent.
+    fn ember() -> Self {
+        Self {
+            foreground: Rgb::hex(0xece0d1),
+            background: Rgb::hex(0x1a1512),
+            accent: Rgb::hex(0xf0974a),
+            // The orange at a quarter over the background.
+            selection: Rgb::hex(0x503620),
+            muted: Rgb::hex(0xa3917f),
+            border: Rgb::hex(0x382e27),
+            surface: Rgb::hex(0x2c231d),
+            danger: Rgb::hex(0xc42b1c),
+            // The red at an eighth over the background.
+            error_background: Rgb::hex(0x34201c),
+            normal: [
+                Rgb::hex(0x6b5c50),
+                Rgb::hex(0xe8705f),
+                Rgb::hex(0xa9b665),
+                Rgb::hex(0xe5b567),
+                Rgb::hex(0x7fa8b8),
+                Rgb::hex(0xd3869b),
+                Rgb::hex(0x8ebf9f),
+                Rgb::hex(0xd9cbb8),
+            ],
+            bright: [
+                Rgb::hex(0x8f7f72),
+                Rgb::hex(0xf29a8c),
+                Rgb::hex(0xc5d08a),
+                Rgb::hex(0xf2cd8f),
+                Rgb::hex(0xa3c6d4),
+                Rgb::hex(0xe5a9ba),
+                Rgb::hex(0xb0d6bd),
+                Rgb::hex(0xfff6ea),
+            ],
+        }
+    }
+
     /// The theme as a theme file (`themes/<name>.toml`), with comments that
-    /// explain how to use it.
+    /// explain how to use it. Lines are short: they are read in the panel
+    /// next to a terminal.
     pub fn to_theme_file(&self, name: &str) -> String {
-        let list = |colors: &[Rgb; 8]| {
-            colors.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ")
+        let hint = if BUILTIN_THEMES.contains(&name) {
+            format!(
+                "\
+# Para hacer tu propio tema, pulsa \"New theme\" en los
+# ajustes, o copia este archivo con otro nombre.
+# Si lo borras, \"{name}\" vuelve a sus colores de fábrica."
+            )
+        } else {
+            "\
+# El tema se llama como este archivo. Si le cambias el
+# nombre, vuelve a elegirlo en los ajustes. Para
+# quitarlo, elige otro y borra el archivo."
+                .to_owned()
+        };
+        let list = |colors: &[Rgb; 8]| -> String {
+            let names = ["negro", "rojo", "verde", "amarillo", "azul", "magenta", "cian", "blanco"];
+            colors.iter().zip(names).map(|(c, name)| format!("  \"{c}\",  # {name}\n")).collect()
         };
         format!(
             "\
 # Tema \"{name}\" de Lytra Term.
 #
-# Cambia los colores y guarda: la terminal se actualiza sola.
-# Para hacer tu propio tema, copia este archivo con otro nombre (por ejemplo
-# mio.toml) y elígelo en config.toml (la carpeta de arriba) con:
-#   [theme]
-#   preset = \"mio\"
-# Un tema puede partir de otro con `preset = \"...\"` y cambiar solo algunos
-# colores. Si borras este archivo, \"{name}\" vuelve a sus colores de fábrica.
+# Cambia los colores y guarda: la terminal se actualiza
+# sola.
+#
+{hint}
+#
+# Un tema puede partir de otro con `preset = \"...\"` y
+# tener solo los colores que cambian. Un color escrito
+# en [theme] de config.toml manda sobre el de aquí.
 
-foreground = \"{}\"
-background = \"{}\"
+foreground = \"{}\"        # texto
+background = \"{}\"        # fondo
 accent = \"{}\"            # cursor y resaltados
-selection = \"{}\"         # fondo del texto seleccionado
-muted = \"{}\"             # texto secundario (pestañas inactivas)
+selection = \"{}\"         # texto seleccionado
+muted = \"{}\"             # texto secundario
 border = \"{}\"            # líneas separadoras
-surface = \"{}\"           # pestaña activa y botones al pasar el ratón
-danger = \"{}\"            # botón cerrar al pasar el ratón
-error_background = \"{}\"  # fondo de los bloques cuyo comando falló
+surface = \"{}\"           # pestaña activa, botones
+danger = \"{}\"            # botón de cerrar
+error_background = \"{}\"  # comandos que fallan
 
-# Colores ANSI: negro, rojo, verde, amarillo, azul, magenta, cian, blanco.
-normal = [{}]
-bright = [{}]
+# Los colores que usan los programas.
+normal = [
+{}]
+
+# Los mismos, brillantes: también para la negrita.
+bright = [
+{}]
 ",
             self.foreground,
             self.background,
@@ -219,5 +322,39 @@ impl ThemeFile {
             theme.bright = bright;
         }
         theme
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WCAG's contrast between two colors, from 1 to 21.
+    fn contrast(a: Rgb, b: Rgb) -> f32 {
+        let luminance = |c: Rgb| {
+            let [r, g, b] = [c.r, c.g, c.b].map(|v| {
+                let v = f32::from(v) / 255.0;
+                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            });
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn text_can_be_read_in_every_built_in_theme() {
+        for name in BUILTIN_THEMES {
+            let theme = Theme::builtin(name).expect("built in");
+            // "Black" is left out: it is a background, or meant to be faint.
+            let ansi = (1..16).filter(|i| i % 8 != 0).map(|i| theme.ansi(i));
+            for color in ansi.chain([theme.foreground, theme.muted, theme.accent]) {
+                for back in [theme.background, theme.error_background] {
+                    let contrast = contrast(color, back);
+                    assert!(contrast >= 3.5, "{name}: {color} on {back} is {contrast:.1}");
+                }
+            }
+            assert!(contrast(theme.foreground, theme.selection) >= 4.5, "{name}: selected text");
+        }
     }
 }

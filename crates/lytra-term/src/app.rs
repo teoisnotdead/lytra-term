@@ -1761,15 +1761,16 @@ impl App {
             Ok(config) => {
                 self.config_error = None;
                 self.apply_config(config);
-                // A theme file may be new or have other colors.
-                if self.tabs.page_index().is_some() {
-                    self.settings.catalog.themes = Config::themes(&path);
-                }
             }
             Err(err) => {
                 log::warn!("{err}; keeping the current settings");
                 self.config_error = Some(err.summary());
             }
+        }
+        // A theme file may be new, have other colors or, if the one in use
+        // has another name now, need to be picked again.
+        if self.tabs.page_index().is_some() {
+            self.settings.catalog.themes = Config::themes(&path);
         }
         self.request_redraw();
     }
@@ -1854,19 +1855,60 @@ impl App {
     fn on_settings(&mut self, outcome: Option<Outcome>) {
         match outcome {
             Some(Outcome::OpenFile) => crate::settings::open(),
-            Some(Outcome::Change(setting)) => self.change_setting(&setting),
+            Some(Outcome::Change(setting)) => {
+                self.change_setting(&setting);
+            }
+            Some(Outcome::CreateTheme) => self.create_theme(),
+            Some(Outcome::EditTheme(name)) => self.edit_theme(&name),
             None => {}
         }
         self.request_redraw();
     }
 
-    /// Writes `setting` to the config file and applies it.
-    fn change_setting(&mut self, setting: &Setting) {
+    /// Makes a theme of the user's own out of the colors in use, picks it
+    /// and opens its file.
+    fn create_theme(&mut self) {
         let Some(path) = Config::default_path() else {
             log::warn!("this system has no config folder");
             return;
         };
-        match Config::change(&path, setting) {
+        match Config::create_theme(&path, &self.config.theme) {
+            Ok(name) => {
+                self.settings.catalog.themes = Config::themes(&path);
+                if self.change_setting(&Setting::Theme(name.clone())) {
+                    self.edit_theme(&name);
+                }
+            }
+            Err(err) => {
+                log::warn!("{err}");
+                self.files_notice = Some(("Theme not created", err.summary()));
+            }
+        }
+    }
+
+    /// Opens the file of the theme called `name` next to a terminal, where
+    /// its colors show each time it is saved.
+    fn edit_theme(&mut self, name: &str) {
+        let Some(path) = Config::default_path() else { return };
+        if self.tabs.last_active().is_none()
+            && let Err(err) = self.open_tab(None)
+        {
+            log::error!("could not open a new tab: {err:#}");
+            return;
+        }
+        self.open_file(&Config::theme_path(&path, name));
+    }
+
+    /// Writes `setting` to the config file and applies it. Returns whether
+    /// it could.
+    fn change_setting(&mut self, setting: &Setting) -> bool {
+        let Some(path) = Config::default_path() else {
+            log::warn!("this system has no config folder");
+            return false;
+        };
+        let changed = Config::change(&path, setting);
+        let done = changed.is_ok();
+        match changed {
             Ok(config) => {
                 self.config_error = None;
                 self.files_notice = None;
@@ -1883,6 +1925,7 @@ impl App {
         }
         // The next key may come before the next frame.
         self.update_settings();
+        done
     }
 
     /// Where the sidebar is, when it is open: left of the panes.

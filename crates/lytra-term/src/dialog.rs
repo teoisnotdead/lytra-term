@@ -173,6 +173,7 @@ impl Dialog {
         let layout = self.layout(area, scale);
         let panel = layout.panel;
         let black = Default::default();
+        let light = theme.is_light();
 
         // The window behind steps back.
         p.rounded_rect(area, 0.0, theme.background.mix(black, 0.5), SCRIM);
@@ -185,7 +186,7 @@ impl Dialog {
                 panel.w + 2.0 * grow,
                 panel.h + 2.0 * grow,
             );
-            p.rounded_rect(shadow, s(RADIUS) + grow, black, 0.08);
+            p.rounded_rect(shadow, s(RADIUS) + grow, black, if light { 0.03 } else { 0.08 });
         }
         // A thin border: the border box, then the inside over it.
         let border = s(1.0).max(1.0);
@@ -200,7 +201,7 @@ impl Dialog {
         p.rounded_rect(inside, s(RADIUS) - border, fill, 1.0);
         // The footer: darker, square at the top, rounded at the bottom (a
         // rounded box with its top corners covered).
-        let footer_fill = theme.background.mix(black, 0.25);
+        let footer_fill = theme.background.mix(black, if light { 0.13 } else { 0.25 });
         let footer_y = panel.y + panel.h - s(FOOTER);
         let footer = Rect::new(inside.x, footer_y, inside.w, inside.y + inside.h - footer_y);
         p.rounded_rect(footer, s(RADIUS) - border, footer_fill, 1.0);
