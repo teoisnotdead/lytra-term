@@ -16,6 +16,7 @@ lytra-term-config = { path = "crates/lytra-term-config" }
 lytra-term-terminal = { path = "crates/lytra-term-terminal" }
 lytra-ui-render = { path = "crates/lytra-ui-render" }
 lytra-ui-theme = { path = "crates/lytra-ui-theme" }
+lytra-ui-widgets = { path = "crates/lytra-ui-widgets" }
 lytra-ui-markdown = { path = "crates/lytra-ui-markdown" }
 lytra-ui-text = { path = "crates/lytra-ui-text" }
 

@@ -1,4 +1,4 @@
-//! Blinking of the input box cursor, like Warp's: on and off every
+//! Blinking of a text cursor, like Warp's: on and off every
 //! [`PERIOD`], solid again after every key. After [`BLINK_FOR`] without
 //! keys it stays on, so an idle window wakes up no more (0% CPU).
 

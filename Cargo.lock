@@ -1028,6 +1028,7 @@ dependencies = [
  "lytra-ui-render",
  "lytra-ui-text",
  "lytra-ui-theme",
+ "lytra-ui-widgets",
  "regex",
  "unicode-width",
  "winit",
@@ -1113,6 +1114,18 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "toml",
+]
+
+[[package]]
+name = "lytra-ui-widgets"
+version = "0.1.0"
+dependencies = [
+ "lytra-ui-core",
+ "lytra-ui-render",
+ "lytra-ui-text",
+ "lytra-ui-theme",
+ "unicode-width",
+ "winit",
 ]
 
 [[package]]

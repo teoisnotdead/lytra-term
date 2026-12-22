@@ -14,7 +14,13 @@ use lytra_term_terminal::{
 };
 use lytra_ui_core::{CellSize, CellStyle, PixelSize, Rect, ScreenSnapshot, SessionId};
 use lytra_ui_render::{BackendKind, FontKind, FontOptions, Painter, Renderer, TextStyle};
+use lytra_ui_text::buffer::Pos;
+use lytra_ui_text::editor::{Edit, Editor};
 use lytra_ui_theme::Theme;
+use lytra_ui_widgets::blink::Blink;
+use lytra_ui_widgets::ime::{Caret, Preedit};
+use lytra_ui_widgets::tooltip::{Rest, Tip};
+use lytra_ui_widgets::{notice, window};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
@@ -23,7 +29,6 @@ use winit::keyboard::ModifiersState;
 use winit::window::{CursorIcon, ResizeDirection, UserAttentionType, Window, WindowId};
 
 use crate::attention;
-use crate::blink::Blink;
 use crate::blocks;
 use crate::chrome::{self, Chrome, ChromeHit, ChromeState, TabView};
 use crate::complete::{self, Completion};
@@ -34,7 +39,6 @@ use crate::find_files::Batch;
 use crate::handoff;
 use crate::highlight::{self, Kind, Programs};
 use crate::history::History;
-use crate::ime::{Caret, Preedit};
 use crate::input_box::{self, BoxView, View};
 use crate::keymap::{self, Action, EditorKey};
 use crate::layout::{Frame, Layout};
@@ -44,10 +48,7 @@ use crate::search::{self, Search};
 use crate::settings_page::{self, Outcome, SettingsPage};
 use crate::sidebar::{self, Sidebar, View as SidebarView};
 use crate::tabs::Tabs;
-use crate::tooltip::{Rest, Tip};
 use crate::zoom;
-use lytra_ui_text::buffer::Pos;
-use lytra_ui_text::editor::{Edit, Editor};
 
 const APP_NAME: &str = "Lytra Term";
 const SETTINGS_TITLE: &str = "Settings";
@@ -217,7 +218,7 @@ impl Panel {
 
     /// Markdown files open formatted, in their own panel.
     fn for_path(path: &Path) -> Self {
-        if crate::icons::is_markdown(path) { Self::Markdown } else { Self::Editor }
+        if lytra_ui_widgets::icons::is_markdown(path) { Self::Markdown } else { Self::Editor }
     }
 
     fn index(self) -> usize {
@@ -1551,9 +1552,9 @@ impl App {
                 None => content,
             };
             if let Some(error) = config_error {
-                chrome::paint_notice(p, theme, notice_area, scale, "Settings not applied", error);
+                notice::paint(p, theme, notice_area, scale, "Settings not applied", error);
             } else if let Some((title, detail)) = files_notice {
-                chrome::paint_notice(p, theme, notice_area, scale, title, detail);
+                notice::paint(p, theme, notice_area, scale, title, detail);
             }
             if let Some(tip) = tip {
                 tip.paint(p, theme, window_area, scale);
@@ -2819,11 +2820,11 @@ impl App {
         let Some(ui) = &self.ui else { return };
         let size = ui.window.inner_size();
         let scale = ui.window.scale_factor() as f32;
-        let border = chrome::RESIZE_BORDER * scale;
+        let border = window::RESIZE_BORDER * scale;
         let resize = if ui.window.is_maximized() {
             None
         } else {
-            chrome::resize_direction(x, y, size.width as f32, size.height as f32, border)
+            window::resize_direction(x, y, size.width as f32, size.height as f32, border)
         };
         self.mouse.resize = resize;
         let hover = if resize.is_some() { None } else { ui.chrome.hit(x, y) };

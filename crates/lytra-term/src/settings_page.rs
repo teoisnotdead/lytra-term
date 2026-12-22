@@ -14,10 +14,9 @@ use lytra_term_terminal::{InstalledShell, ShellCommand};
 use lytra_ui_core::{Rect, Rgb};
 use lytra_ui_render::{FontKind, Painter, TextStyle};
 use lytra_ui_theme::{BUILTIN_THEMES, Theme};
+use lytra_ui_widgets::icons;
+use lytra_ui_widgets::tooltip::Tip;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
-
-use crate::icons;
-use crate::tooltip::Tip;
 
 /// Sizes in logical pixels (multiplied by the display scale).
 const MAX_WIDTH: f32 = 760.0;

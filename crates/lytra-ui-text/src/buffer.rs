@@ -1,7 +1,7 @@
 //! The text of a file being edited: lines, a cursor, a selection and undo.
 //!
 //! Every change goes through one primitive, [`Buffer::replace`], which also
-//! records what undoes it. Pure state, no drawing (see `files.rs`).
+//! records what undoes it. Pure state, no drawing.
 
 use std::cmp::Ordering;
 use unicode_width::UnicodeWidthChar;

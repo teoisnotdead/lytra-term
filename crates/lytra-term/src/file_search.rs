@@ -9,14 +9,14 @@ use std::time::Duration;
 
 use lytra_ui_core::Rect;
 use lytra_ui_render::{FontKind, Painter, TextStyle};
+use lytra_ui_text::editor::Editor;
 use lytra_ui_theme::Theme;
+use lytra_ui_widgets::icons;
+use lytra_ui_widgets::ime::Caret;
+use lytra_ui_widgets::text_field;
+use lytra_ui_widgets::tooltip::Tip;
 
 use crate::find_files::{self, Batch, FoundFile, MAX_LINES, Options};
-use crate::icons;
-use crate::ime::Caret;
-use crate::text_field;
-use crate::tooltip::Tip;
-use lytra_ui_text::editor::Editor;
 
 /// Sizes in logical pixels.
 const PAD: f32 = 8.0;

@@ -3,7 +3,6 @@
 
 mod app;
 mod attention;
-mod blink;
 mod blocks;
 mod chrome;
 mod complete;
@@ -15,8 +14,6 @@ mod find_files;
 mod handoff;
 mod highlight;
 mod history;
-mod icons;
-mod ime;
 mod input_box;
 mod keymap;
 mod launch;
@@ -28,8 +25,6 @@ mod settings;
 mod settings_page;
 mod sidebar;
 mod tabs;
-mod text_field;
-mod tooltip;
 mod zoom;
 
 use anyhow::Context;

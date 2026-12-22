@@ -9,14 +9,15 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use lytra_ui_core::{CellSize, Rect};
+use lytra_ui_markdown::{Markdown, Painted};
 use lytra_ui_render::{FontKind, Painter, TextStyle};
+use lytra_ui_text::buffer::{self, Buffer, Motion, Pos};
 use lytra_ui_theme::Theme;
+use lytra_ui_widgets::glyph;
+use lytra_ui_widgets::ime::Caret;
+use lytra_ui_widgets::tooltip::Tip;
 
 use crate::chrome;
-use crate::ime::Caret;
-use crate::tooltip::Tip;
-use lytra_ui_markdown::{Markdown, Painted};
-use lytra_ui_text::buffer::{self, Buffer, Motion, Pos};
 
 /// Files larger than this are not opened.
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -889,7 +890,7 @@ impl Files {
                     let size = s(18.0);
                     p.rounded_rect(close.centered(size, size), s(4.0), theme.border, 1.0);
                 }
-                chrome::button_icon(p, *close, chrome::ICON_CLOSE, s(7.0), color);
+                glyph::paint(p, *close, glyph::ICON_CLOSE, s(7.0), color);
             }
         }
 
@@ -898,7 +899,7 @@ impl Files {
             let size = s(20.0);
             p.rounded_rect(close.centered(size, size), s(4.0), theme.border, 1.0);
         }
-        chrome::button_icon(p, close, chrome::ICON_CLOSE, s(8.0), theme.foreground);
+        glyph::paint(p, close, glyph::ICON_CLOSE, s(8.0), theme.foreground);
 
         // The switch between the formatted file and its text.
         if let Some([rendered, raw]) = layout.modes {

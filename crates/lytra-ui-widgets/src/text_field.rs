@@ -1,7 +1,6 @@
 //! The line of text in a small box, like those of the searches.
 
 use lytra_ui_render::{Painter, TextStyle};
-
 use lytra_ui_text::editor::Editor;
 
 /// Draws the line of `editor` at `(x, y)`, at most `room` wide. A text that

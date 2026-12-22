@@ -14,12 +14,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use lytra_ui_core::{BlockStatus, BlockView, CellView, Rect, ScreenSnapshot};
 use lytra_ui_render::{FontKind, Painter, TextStyle};
+use lytra_ui_text::editor::Editor;
 use lytra_ui_theme::Theme;
+use lytra_ui_widgets::ime::Caret;
 
 use crate::highlight::Kind;
-use crate::ime::Caret;
 use crate::menu::Menu;
-use lytra_ui_text::editor::Editor;
 
 /// Extra grid rows hidden under the box (the prompt's header and input line).
 pub const OVERSCAN: u16 = 2;
@@ -403,7 +403,7 @@ fn paint_menu(p: &mut Painter<'_>, theme: &Theme, b: &BoxView<'_>, menu: &Menu, 
             p.rounded_rect(fill, s(2.0), theme.surface, 1.0);
             // Arrows are drawn: the font's are tiny.
             if let arrow @ ("↑" | "↓") = *key {
-                crate::icons::arrow(p, outer, s(12.0), arrow == "↑", theme.foreground);
+                lytra_ui_widgets::icons::arrow(p, outer, s(12.0), arrow == "↑", theme.foreground);
             } else {
                 let tw = p.measure(key, key_style);
                 let ty = key_y + ((key_h - p.line_height(key_style)) / 2.0).round();

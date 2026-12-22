@@ -4,13 +4,12 @@
 use lytra_term_terminal::{TextMatch, TextPoint};
 use lytra_ui_core::{Rect, ScreenSnapshot};
 use lytra_ui_render::{FontKind, Painter, TextStyle};
-use lytra_ui_theme::Theme;
-
-use crate::chrome::{self, ICON_CLOSE, Icon};
-use crate::ime::Caret;
-use crate::text_field;
-use crate::tooltip::Tip;
 use lytra_ui_text::editor::Editor;
+use lytra_ui_theme::Theme;
+use lytra_ui_widgets::glyph::{self, ICON_CLOSE, Icon};
+use lytra_ui_widgets::ime::Caret;
+use lytra_ui_widgets::text_field;
+use lytra_ui_widgets::tooltip::Tip;
 
 const ICON_UP: Icon = Icon { glyph: '\u{E70E}', fallback: '↑' };
 const ICON_DOWN: Icon = Icon { glyph: '\u{E70D}', fallback: '↓' };
@@ -189,7 +188,7 @@ impl Bar {
                 p.rounded_rect(rect, s(4.0), theme.border, 1.0);
             }
             let color = if hovered { theme.foreground } else { theme.muted };
-            chrome::button_icon(p, rect, icon, s(9.0), color);
+            glyph::paint(p, rect, icon, s(9.0), color);
         }
 
         let mono = |color| TextStyle { font: FontKind::Mono, size: s(13.0), color };

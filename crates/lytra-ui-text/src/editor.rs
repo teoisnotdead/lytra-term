@@ -1,6 +1,5 @@
-//! The command line in the input box at the bottom of the window: a single
-//! line of text with a cursor and word moves. Pure state, no drawing (see
-//! `input_box.rs`); the history is shared by all tabs (see `history.rs`).
+//! A single line of text with a cursor and word moves, such as a command
+//! or what to search for. Pure state, no drawing.
 
 use std::ops::Range;
 

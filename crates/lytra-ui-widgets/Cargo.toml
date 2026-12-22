@@ -1,0 +1,18 @@
+[package]
+name = "lytra-ui-widgets"
+description = "Pieces of the Lytra apps' windows: icons, dialogs, tooltips, notices, text fields and IME."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+lytra-ui-core.workspace = true
+lytra-ui-render.workspace = true
+lytra-ui-text.workspace = true
+lytra-ui-theme.workspace = true
+unicode-width.workspace = true
+winit.workspace = true
+
+[lints]
+workspace = true

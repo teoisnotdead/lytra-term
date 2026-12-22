@@ -14,13 +14,13 @@ use ignore::WalkBuilder;
 use lytra_ui_core::Rect;
 use lytra_ui_render::{FontKind, Painter, TextStyle};
 use lytra_ui_theme::Theme;
+use lytra_ui_widgets::glyph::{self, ICON_CLOSE};
+use lytra_ui_widgets::icons;
+use lytra_ui_widgets::ime::Caret;
+use lytra_ui_widgets::tooltip::Tip;
 
-use crate::chrome::{self, ICON_CLOSE};
 use crate::file_search::FileSearch;
-use crate::icons;
-use crate::ime::Caret;
 use crate::keymap::{self, Action};
-use crate::tooltip::Tip;
 
 /// Sizes in logical pixels (multiplied by the display scale).
 const WIDTH: f32 = 240.0;
@@ -158,7 +158,7 @@ impl Sidebar {
             match button {
                 Button::Show(View::Files) => icons::file(p, rect, s(15.0), color, behind),
                 Button::Show(View::Search) => icons::search(p, rect, s(15.0), color, behind),
-                Button::Close => chrome::button_icon(p, rect, ICON_CLOSE, s(9.0), color),
+                Button::Close => glyph::paint(p, rect, ICON_CLOSE, s(9.0), color),
             }
         }
     }
