@@ -1,0 +1,29 @@
+name: macOS
+
+# Once a day and by hand, so that no push is left waiting for a machine.
+on:
+  schedule:
+    - cron: "23 7 * * *"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets
+      - name: Test
+        run: cargo test --workspace
+      - name: Test with a real Bash
+        run: cargo test -p lytra-term-terminal --test posix_blocks -- --ignored bash
+      - name: Test with a real Zsh
+        run: cargo test -p lytra-term-terminal --test posix_blocks -- --ignored zsh
