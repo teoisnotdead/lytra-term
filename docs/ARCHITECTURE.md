@@ -4,30 +4,36 @@ Lytra Term es un workspace de Cargo con crates pequeños y con una sola responsa
 Las dependencias van **siempre hacia abajo**: ningún crate conoce a los que están por encima.
 
 ```
-                     ┌─────────────────┐
-                     │   lytra-term    │  ventana (winit), teclado/ratón, pestañas, layout
-                     └────────┬────────┘
-           ┌──────────────────┼────────────────────┐
-           ▼                  ▼                    ▼
- ┌─────────────────────┐ ┌───────────────────┐ ┌───────────────────┐
- │ lytra-term-terminal │ │ lytra-ui-render │ │ lytra-term-config │
- │ PTY + VT            │ │ CPU o GPU (wgpu)  │ │ TOML, temas       │
- └──────────┬──────────┘ └─────────┬─────────┘ └─────────┬─────────┘
-            └──────────────────────┼─────────────────────┘
-                                   ▼
-                         ┌─────────────────┐
-                         │ lytra-ui-core │  tipos compartidos (Rgb, ScreenSnapshot, ...)
-                         └─────────────────┘
+                  lytra-term                    ventana (winit), teclado/ratón, pestañas, layout
+        ┌─────────────┴──────────────┐
+ lytra-term-terminal          lytra-term-config
+ PTY + VT                     config.toml
+        └─────────────┬──────────────┘
+ ─────────────────────┼───────────────────────  de aquí abajo, compartido con otras apps Lytra
+            lytra-ui-widgets                    iconos, diálogos, avisos, campos de texto, IME
+            lytra-ui-markdown                   vista de Markdown
+                      │
+    ┌─────────────────┼─────────────────┐
+ lytra-ui-render   lytra-ui-theme   lytra-ui-text
+ CPU o GPU (wgpu)  colores, temas   documento, línea
+    └────────┬────────┘
+       lytra-ui-core                            tipos (Rgb, Rect, ScreenSnapshot, ...)
 ```
 
 
 | Crate | Responsabilidad | No sabe nada de |
 |---|---|---|
-| `lytra-ui-core` | Tipos de dominio: colores, tamaños, `ScreenSnapshot` (la "foto" de una grilla). | Todo lo demás. |
-| `lytra-term-config` | Leer `config.toml` y los temas de `themes/`, cambiar un ajuste sin tocar el resto del archivo (`edit.rs`), valores por defecto, avisar cuando cambian (un hilo que mira fecha y tamaño cada segundo). | Ventanas, GPU, shells. |
+| `lytra-term-config` | Leer `config.toml`, cambiar un ajuste sin tocar el resto del archivo (`edit.rs`), valores por defecto, dónde está la carpeta `themes/`, avisar cuando algo cambia (un hilo que mira fecha y tamaño cada segundo). | Ventanas, GPU, shells. |
 | `lytra-term-terminal` | Lanzar el shell (ConPTY / PTY Unix), emular VT, codificar teclas, selección. | Ventanas y GPU. |
-| `lytra-ui-render` | Dibujar texto, iconos, rectángulos y grillas (CPU o GPU); fuentes y caché de glifos. | Qué es una terminal; winit. |
 | `lytra-term` | Orquestar: ventana, barra de título propia, eventos, atajos, pestañas, layout, portapapeles. | Detalles de VT o del dibujo. |
+| `lytra-ui-core` | Tipos de dominio: colores, rectángulos, tamaños, `ScreenSnapshot` (la "foto" de una grilla). | Todo lo demás. |
+| `lytra-ui-render` | Dibujar texto, iconos, rectángulos y grillas (CPU o GPU); fuentes y caché de glifos. | Qué es una terminal; winit. |
+| `lytra-ui-theme` | Los colores: temas incluidos y los de una carpeta que elige la app; leer TOML y decir en qué línea está el error. | Dónde guarda cada app su configuración. |
+| `lytra-ui-text` | Editar texto sin dibujarlo: documento con cursor, selección y deshacer (`buffer`), y campo de una línea (`editor`). | Ventanas, fuentes, archivos. |
+| `lytra-ui-markdown` | Pasar Markdown a bloques, ajustarlo al ancho y dibujarlo. | Archivos y paneles. |
+| `lytra-ui-widgets` | Iconos, diálogos (cada app pone sus respuestas), avisos, ayudas, campo de texto, IME, parpadeo del cursor, bordes de la ventana. | Qué hace cada botón. |
+
+Los `lytra-ui-*` no dependen de ningún `lytra-term*`, para que otras apps Lytra puedan usarlos.
 
 ## Decisiones clave
 

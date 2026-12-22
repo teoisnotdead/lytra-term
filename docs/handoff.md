@@ -8,7 +8,7 @@ Este repo es público: aquí no van rutas personales, correos ni contenido de no
 | Fase | Qué incluye | Estado |
 |---|---|---|
 | 0. Base | Rama, este archivo, generador de notas, punto de comparación | **Terminada** |
-| 1. Separar crates | Los `lytra-ui-*`, un commit por crate, Term igual | En curso |
+| 1. Separar crates | Los `lytra-ui-*`, un commit por crate, Term igual | **Terminada**, falta que el usuario pruebe Term |
 | 2. Ventana y lectura | Repo `lytra-notes`, abrir y recordar carpeta, explorador, pestañas, Rendered, ícono provisional | Pendiente |
 | 3a. Editar | Ajuste de línea, edición con fuente proporcional, elegir la fuente de lectura, negrita y cursiva a la vez | Pendiente |
 | 3b. Guardado seguro | Autoguardado, guardado atómico, aviso de cambio externo | Pendiente |
@@ -44,7 +44,7 @@ fases 2, 3a y 3b.
 
 ## Pendiente en Term
 
-Se arreglan después de la fase 1, en commits aparte:
+Se arreglan después de que el usuario apruebe la fase 1, en commits aparte:
 
 - [ ] El explorador (`sidebar.rs`, `list_dir`) corta en 2.000 entradas por carpeta **antes** de ordenar: en una con más,
   faltan archivos sin aviso.
@@ -67,8 +67,21 @@ Se arreglan después de la fase 1, en commits aparte:
   píxel a píxel salvo por el puntero del ratón.
 - Memoria en reposo de esa copia, perfil `fast`: 18,4 MB privados (mediana de 9 arranques).
 
-La fase 1 termina si los tests siguen en verde tras cada commit, las 13 capturas son idénticas y la memoria no cambia
-más de 1 MB.
+## Resultado de la fase 1
+
+| | Fase 0 | Fase 1 |
+|---|---|---|
+| `cargo test --workspace` | 249 bien | 250 bien (uno nuevo, de `lytra-ui-theme`) |
+| Bash y PowerShell reales | 3 y 5 bien | 3 y 5 bien |
+| Capturas | 13 | 13 idénticas píxel a píxel |
+| Memoria en reposo (mediana de 9) | 18,41 MB | 18,34 MB |
+
+- Los seis crates están descritos en `docs/ARCHITECTURE.md`. Ninguno depende de `lytra-term*`.
+- Las capturas son con el dibujo por CPU: el de GPU (`backend = "gpu"`) hay que mirarlo a mano.
+- `Dialog` es genérico: cada app define sus respuestas, y Escape pulsa el último botón.
+- Los comentarios de los archivos de tema nombran a la app que los escribe (`Owner`).
+- El filtro de log pasó de `lytra_term` a `lytra`, para incluir los crates compartidos: `RUST_LOG=lytra=debug`. El de antes
+  sigue sirviendo para lo que es solo de Term.
 
 ## Fuentes para leer notas
 
