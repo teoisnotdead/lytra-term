@@ -8,9 +8,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use lytra_term_config::Theme;
 use lytra_term_terminal::{Session, SessionEvent, SessionObserver, ShellCommand, SpawnOptions};
 use lytra_ui_core::{BlockStatus, CellSize, GridSize, ScreenSnapshot, SessionId};
+use lytra_ui_theme::Theme;
 
 /// Wide: the path of the temporary folder is long on a Mac.
 const GRID: GridSize = GridSize { cols: 180, rows: 30 };

@@ -4,9 +4,9 @@
 //! answers "what is under the pointer?" and paints it. Layout and hit
 //! testing are pure functions of the window width, so they are unit-tested.
 
-use lytra_term_config::Theme;
 use lytra_ui_core::{Rect, Rgb};
 use lytra_ui_render::{FontKind, Painter, TextStyle};
+use lytra_ui_theme::Theme;
 use winit::window::ResizeDirection;
 
 /// Sizes in logical pixels (multiplied by the display scale).

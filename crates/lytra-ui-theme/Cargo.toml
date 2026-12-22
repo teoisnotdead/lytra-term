@@ -1,0 +1,17 @@
+[package]
+name = "lytra-ui-theme"
+description = "Color themes of the Lytra apps: the built-in ones and those in a folder of files."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+lytra-ui-core.workspace = true
+log.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

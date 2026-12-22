@@ -15,11 +15,11 @@ use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{self, Term, TermMode};
 use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi::{CursorShape as VteCursorShape, CursorStyle};
-use lytra_term_config::Theme;
 use lytra_ui_core::{
     BlockView, CellSize, CellStyle, CellView, CursorShape, CursorView, GridSize, ScreenSnapshot,
     SessionId,
 };
+use lytra_ui_theme::Theme;
 
 use crate::color::ColorResolver;
 use crate::find::{self, TextMatch};

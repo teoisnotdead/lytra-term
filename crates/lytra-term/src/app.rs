@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use lytra_term_config::{Config, RendererBackend, Setting, Theme};
+use lytra_term_config::{Config, RendererBackend, Setting};
 use lytra_term_terminal::{
     GridPoint, Key as TermKey, Link, Modifiers, MouseEvent, NamedKey as TermNamedKey, Session,
     SessionEvent, SessionObserver, ShellCommand, SpawnOptions, Syntax, encode_key, encode_mouse,
@@ -14,6 +14,7 @@ use lytra_term_terminal::{
 };
 use lytra_ui_core::{CellSize, CellStyle, PixelSize, Rect, ScreenSnapshot, SessionId};
 use lytra_ui_render::{BackendKind, FontKind, FontOptions, Painter, Renderer, TextStyle};
+use lytra_ui_theme::Theme;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};

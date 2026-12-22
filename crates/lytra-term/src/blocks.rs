@@ -4,9 +4,9 @@
 //! `lytra_term_terminal`); without it the snapshot has no blocks and nothing here
 //! draws.
 
-use lytra_term_config::Theme;
 use lytra_ui_core::{BlockStatus, Rect, ScreenSnapshot};
 use lytra_ui_render::Painter;
+use lytra_ui_theme::Theme;
 
 /// Width of the colored edge of a failed block, in logical pixels.
 const ERROR_EDGE: f32 = 3.0;

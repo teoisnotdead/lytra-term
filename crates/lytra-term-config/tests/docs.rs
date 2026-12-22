@@ -4,8 +4,9 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use lytra_term_config::{Config, RendererConfig, ShellConfig, Theme, WindowConfig};
+use lytra_term_config::{Config, RendererConfig, ShellConfig, WindowConfig};
 use lytra_term_config::{FontConfig, ScrollbackConfig};
+use lytra_ui_theme::Theme;
 use serde::Serialize;
 use toml::{Table, Value};
 

@@ -15,6 +15,7 @@ lytra-ui-core = { path = "crates/lytra-ui-core" }
 lytra-term-config = { path = "crates/lytra-term-config" }
 lytra-term-terminal = { path = "crates/lytra-term-terminal" }
 lytra-ui-render = { path = "crates/lytra-ui-render" }
+lytra-ui-theme = { path = "crates/lytra-ui-theme" }
 
 # External crates
 ab_glyph = "0.2"

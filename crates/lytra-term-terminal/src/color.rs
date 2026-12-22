@@ -3,8 +3,8 @@
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb as VteRgb};
-use lytra_term_config::Theme;
 use lytra_ui_core::Rgb;
+use lytra_ui_theme::Theme;
 
 /// How far "dim" (faint) text goes towards its background, dark or light.
 const DIM: f32 = 0.34;

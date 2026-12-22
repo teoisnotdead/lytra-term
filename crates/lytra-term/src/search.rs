@@ -1,10 +1,10 @@
 //! The search bar of a pane (Ctrl+F): what is searched, what was found and
 //! which match is the current one. `lytra_term_terminal` finds the text.
 
-use lytra_term_config::Theme;
 use lytra_term_terminal::{TextMatch, TextPoint};
 use lytra_ui_core::{Rect, ScreenSnapshot};
 use lytra_ui_render::{FontKind, Painter, TextStyle};
+use lytra_ui_theme::Theme;
 
 use crate::chrome::{self, ICON_CLOSE, Icon};
 use crate::editor::Editor;

@@ -3,9 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
+use lytra_ui_theme::{FileError, line_of};
 use toml_edit::{Array, DocumentMut, Item, Table, TableLike, Value};
 
-use crate::{CONFIG_TEMPLATE, Config, ConfigError, RendererBackend, line_of};
+use crate::{CONFIG_TEMPLATE, Config, ConfigError, RendererBackend};
 
 /// A setting and the value to give it. `None` goes back to the default.
 #[derive(Debug, Clone, PartialEq)]
@@ -91,7 +92,7 @@ impl Config {
         let mut text = match std::fs::read_to_string(path) {
             Ok(text) => text,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => CONFIG_TEMPLATE.to_owned(),
-            Err(source) => return Err(ConfigError::Read { path: path.to_owned(), source }),
+            Err(source) => return Err(FileError::Read { path: path.to_owned(), source }.into()),
         };
         for setting in settings {
             text = with_setting(&text, path, setting)?;
@@ -103,7 +104,7 @@ impl Config {
         };
         written
             .and_then(|()| std::fs::write(path, text))
-            .map_err(|source| ConfigError::Write { path: path.to_owned(), source })?;
+            .map_err(|source| FileError::Write { path: path.to_owned(), source })?;
         Ok(config)
     }
 }
@@ -113,7 +114,7 @@ fn with_setting(text: &str, path: &Path, setting: &Setting) -> Result<String, Co
     let mut doc: DocumentMut = text.parse().map_err(|err: toml_edit::TomlError| {
         let line = err.span().map(|span| line_of(text, span.start));
         let source = Box::new(serde::de::Error::custom(err.message()));
-        ConfigError::Parse { path: path.to_owned(), line, source }
+        FileError::Parse { path: path.to_owned(), line, source }
     })?;
     let (section, entries) = setting.entries();
     let table = doc.entry(section).or_insert_with(|| Item::Table(Table::new()));
@@ -217,7 +218,9 @@ mod tests {
             std::fs::write(&path, text).expect("write");
             let err = Config::change(&path, std::slice::from_ref(&bigger)).expect_err("mistake");
             // An added line may push the mistake one down.
-            let ConfigError::Parse { line: Some(at), .. } = err else { panic!("{err:?}") };
+            let ConfigError::File(FileError::Parse { line: Some(at), .. }) = err else {
+                panic!("{err:?}")
+            };
             assert!((line..=line + 1).contains(&at), "{text}: line {at}");
             assert_eq!(std::fs::read_to_string(&path).expect("read"), text);
         }

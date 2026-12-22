@@ -9,8 +9,8 @@ license.workspace = true
 [dependencies]
 alacritty_terminal.workspace = true
 dirs.workspace = true
-lytra-term-config.workspace = true
 lytra-ui-core.workspace = true
+lytra-ui-theme.workspace = true
 log.workspace = true
 thiserror.workspace = true
 

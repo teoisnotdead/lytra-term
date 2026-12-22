@@ -85,7 +85,16 @@ impl Default for Theme {
     }
 }
 
-/// Names of the themes built into Lytra Term.
+/// Whose theme files they are: what the comments in them call it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Owner {
+    /// "Lytra Term".
+    pub app: &'static str,
+    /// What shows the new colors when a file is saved: "la terminal".
+    pub window: &'static str,
+}
+
+/// Names of the built-in themes.
 pub const BUILTIN_THEMES: [&str; 4] = ["dark", "lytra", "light", "ember"];
 
 impl Theme {
@@ -214,7 +223,8 @@ impl Theme {
     /// The theme as a theme file (`themes/<name>.toml`), with comments that
     /// explain how to use it. Lines are short: they are read in the panel
     /// next to a terminal.
-    pub fn to_theme_file(&self, name: &str) -> String {
+    pub fn to_theme_file(&self, name: &str, owner: Owner) -> String {
+        let Owner { app, window } = owner;
         let hint = if BUILTIN_THEMES.contains(&name) {
             format!(
                 "\
@@ -235,9 +245,9 @@ impl Theme {
         };
         format!(
             "\
-# Tema \"{name}\" de Lytra Term.
+# Tema \"{name}\" de {app}.
 #
-# Cambia los colores y guarda: la terminal se actualiza
+# Cambia los colores y guarda: {window} se actualiza
 # sola.
 #
 {hint}
@@ -283,8 +293,8 @@ bright = [
 /// theme it starts from plus single colors that replace that theme's.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub(crate) struct ThemeFile {
-    pub(crate) preset: Option<String>,
+pub struct ThemeFile {
+    pub preset: Option<String>,
     foreground: Option<Rgb>,
     background: Option<Rgb>,
     accent: Option<Rgb>,
@@ -300,7 +310,7 @@ pub(crate) struct ThemeFile {
 
 impl ThemeFile {
     /// `base` with this file's colors on top.
-    pub(crate) fn apply(&self, mut theme: Theme) -> Theme {
+    pub fn apply(&self, mut theme: Theme) -> Theme {
         let set = |slot: &mut Rgb, value: Option<Rgb>| {
             if let Some(value) = value {
                 *slot = value;

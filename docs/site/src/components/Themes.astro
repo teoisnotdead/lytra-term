@@ -1,6 +1,6 @@
 ---
 // The built-in themes, with the colors they have in the code right now.
-import rust from '../../../../crates/lytra-term-config/src/theme.rs?raw';
+import rust from '../../../../crates/lytra-ui-theme/src/theme.rs?raw';
 
 const names = [...rust.match(/BUILTIN_THEMES: [^=]+= \[([^\]]+)\]/)![1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
 

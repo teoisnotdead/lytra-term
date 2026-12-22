@@ -1025,6 +1025,7 @@ dependencies = [
  "lytra-term-terminal",
  "lytra-ui-core",
  "lytra-ui-render",
+ "lytra-ui-theme",
  "pulldown-cmark",
  "regex",
  "unicode-width",
@@ -1039,6 +1040,7 @@ dependencies = [
  "dirs",
  "log",
  "lytra-ui-core",
+ "lytra-ui-theme",
  "serde",
  "thiserror 2.0.21",
  "toml",
@@ -1052,8 +1054,8 @@ dependencies = [
  "alacritty_terminal",
  "dirs",
  "log",
- "lytra-term-config",
  "lytra-ui-core",
+ "lytra-ui-theme",
  "thiserror 2.0.21",
 ]
 
@@ -1082,6 +1084,17 @@ dependencies = [
  "ttf-parser",
  "unicode-width",
  "wgpu",
+]
+
+[[package]]
+name = "lytra-ui-theme"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "lytra-ui-core",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
