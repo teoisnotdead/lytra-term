@@ -19,13 +19,26 @@ impl SessionObserver for Ignore {
     fn on_event(&self, _: SessionId, _: SessionEvent) {}
 }
 
+/// A folder in a repository of its own, on `branch`: what the header says does
+/// not depend on where these tests run.
+fn folder_on_branch(name: &str, branch: &str) -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join(name);
+    std::fs::create_dir_all(folder.join(".git")).expect("folder");
+    let head = format!("ref: refs/heads/{branch}\n");
+    std::fs::write(folder.join(".git/HEAD"), head).expect("branch");
+    folder
+}
+
 #[test]
 #[ignore = "starts a real PowerShell"]
 fn failed_command_makes_a_failed_block() {
     let shell = ShellCommand::new("powershell.exe", vec!["-NoLogo".into(), "-NoProfile".into()])
         .with_integration();
-    let options =
-        SpawnOptions { shell: Some(shell), working_directory: None, scrollback_lines: 100 };
+    let options = SpawnOptions {
+        shell: Some(shell),
+        working_directory: Some(folder_on_branch("header-1", "main")),
+        scrollback_lines: 100,
+    };
     let session = Session::spawn(
         SessionId(1),
         &options,
@@ -73,8 +86,11 @@ fn failed_command_makes_a_failed_block() {
 fn after_cls_the_header_is_on_the_first_row() {
     let shell = ShellCommand::new("powershell.exe", vec!["-NoLogo".into(), "-NoProfile".into()])
         .with_integration();
-    let options =
-        SpawnOptions { shell: Some(shell), working_directory: None, scrollback_lines: 100 };
+    let options = SpawnOptions {
+        shell: Some(shell),
+        working_directory: Some(folder_on_branch("header-1", "main")),
+        scrollback_lines: 100,
+    };
     let grid = GridSize { cols: 80, rows: 24 };
     let cell = CellSize { width: 8.0, height: 16.0 };
     let session =
@@ -107,13 +123,10 @@ fn after_cls_the_header_is_on_the_first_row() {
 fn a_header_wrapped_in_a_narrow_pane_is_one_block() {
     let shell = ShellCommand::new("powershell.exe", vec!["-NoLogo".into(), "-NoProfile".into()])
         .with_integration();
-    // The header is the working folder, longer than 12 characters here.
-    let folder = env!("CARGO_MANIFEST_DIR");
-    let options = SpawnOptions {
-        shell: Some(shell),
-        working_directory: Some(folder.into()),
-        scrollback_lines: 100,
-    };
+    // Its header is longer than 12 characters.
+    let folder = folder_on_branch("header-1", "main");
+    let options =
+        SpawnOptions { shell: Some(shell), working_directory: Some(folder), scrollback_lines: 100 };
     let grid = GridSize { cols: 12, rows: 24 };
     let cell = CellSize { width: 8.0, height: 16.0 };
     let session =
@@ -147,23 +160,28 @@ fn a_header_wrapped_in_a_narrow_pane_is_one_block() {
 #[test]
 #[ignore = "starts a real PowerShell"]
 fn a_header_that_wraps_after_a_resize_is_one_block() {
+    wraps_after_a_resize(SessionId(4), &folder_on_branch("header-1", "main"));
+}
+
+#[test]
+#[ignore = "starts a real PowerShell"]
+fn a_long_header_that_wraps_after_a_resize_is_one_block() {
+    let folder = folder_on_branch("header-2", "feature/a-branch-with-a-long-name");
+    wraps_after_a_resize(SessionId(5), &folder);
+}
+
+fn wraps_after_a_resize(id: SessionId, folder: &std::path::Path) {
     let shell = ShellCommand::new("powershell.exe", vec!["-NoLogo".into(), "-NoProfile".into()])
         .with_integration();
-    let folder = env!("CARGO_MANIFEST_DIR");
     let options = SpawnOptions {
         shell: Some(shell),
         working_directory: Some(folder.into()),
         scrollback_lines: 100,
     };
     let cell = CellSize { width: 8.0, height: 16.0 };
-    let mut session = Session::spawn(
-        SessionId(4),
-        &options,
-        GridSize { cols: 80, rows: 24 },
-        cell,
-        Arc::new(Ignore),
-    )
-    .expect("spawn");
+    let mut session =
+        Session::spawn(id, &options, GridSize { cols: 200, rows: 24 }, cell, Arc::new(Ignore))
+            .expect("spawn");
     let theme = Theme::default();
     let mut snapshot = ScreenSnapshot::default();
     let wait_for = |session: &Session,
@@ -182,6 +200,10 @@ fn a_header_that_wraps_after_a_resize_is_one_block() {
         !s.blocks.is_empty() && s.cursor.is_some_and(|c| c.row == 1)
     });
 
+    let header: String = snapshot.cells()[..200].iter().map(|c| c.ch).collect();
+    let header_rows = header.trim_end().chars().count().div_ceil(12);
+    assert!(header_rows > 1, "it will wrap: {header:?}");
+
     // Like splitting the pane: the same shell, now 12 columns wide.
     session.resize(GridSize { cols: 12, rows: 24 }, cell);
     wait_for(&session, &mut snapshot, &|s| {
@@ -196,7 +218,12 @@ fn a_header_that_wraps_after_a_resize_is_one_block() {
     // (an earlier block); the open one is the copy on the screen.
     let block = *snapshot.blocks.last().expect("a block");
     assert_eq!(block.status, BlockStatus::Open, "{:?}", snapshot.blocks);
-    assert_eq!((block.top, block.header_rows), (0, 5), "{:?}\n{rows:#?}", snapshot.blocks);
+    assert_eq!(
+        (block.top, usize::from(block.header_rows)),
+        (0, header_rows),
+        "{:?}\n{rows:#?}",
+        snapshot.blocks
+    );
     let cursor = snapshot.cursor.expect("cursor shown");
     assert_eq!(
         (cursor.col, i32::from(cursor.row)),
@@ -210,8 +237,11 @@ fn a_header_that_wraps_after_a_resize_is_one_block() {
 fn after_a_full_screen_program_the_prompt_comes_back() {
     let shell = ShellCommand::new("powershell.exe", vec!["-NoLogo".into(), "-NoProfile".into()])
         .with_integration();
-    let options =
-        SpawnOptions { shell: Some(shell), working_directory: None, scrollback_lines: 100 };
+    let options = SpawnOptions {
+        shell: Some(shell),
+        working_directory: Some(folder_on_branch("header-1", "main")),
+        scrollback_lines: 100,
+    };
     let grid = GridSize { cols: 80, rows: 24 };
     let cell = CellSize { width: 8.0, height: 16.0 };
     let session =
