@@ -7,10 +7,10 @@ use lytra_ui_render::{FontKind, Painter, TextStyle};
 use lytra_ui_theme::Theme;
 
 use crate::chrome::{self, ICON_CLOSE, Icon};
-use crate::editor::Editor;
 use crate::ime::Caret;
 use crate::text_field;
 use crate::tooltip::Tip;
+use lytra_ui_text::editor::Editor;
 
 const ICON_UP: Icon = Icon { glyph: '\u{E70E}', fallback: '↑' };
 const ICON_DOWN: Icon = Icon { glyph: '\u{E70D}', fallback: '↓' };

@@ -2,7 +2,7 @@
 
 use lytra_ui_render::{Painter, TextStyle};
 
-use crate::editor::Editor;
+use lytra_ui_text::editor::Editor;
 
 /// Draws the line of `editor` at `(x, y)`, at most `room` wide. A text that
 /// does not fit shows the part around the cursor. Returns the cursor's x.

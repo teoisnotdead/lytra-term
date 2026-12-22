@@ -1025,6 +1025,7 @@ dependencies = [
  "lytra-term-terminal",
  "lytra-ui-core",
  "lytra-ui-render",
+ "lytra-ui-text",
  "lytra-ui-theme",
  "pulldown-cmark",
  "regex",
@@ -1084,6 +1085,13 @@ dependencies = [
  "ttf-parser",
  "unicode-width",
  "wgpu",
+]
+
+[[package]]
+name = "lytra-ui-text"
+version = "0.1.0"
+dependencies = [
+ "unicode-width",
 ]
 
 [[package]]

@@ -16,10 +16,10 @@ use lytra_ui_core::{BlockStatus, BlockView, CellView, Rect, ScreenSnapshot};
 use lytra_ui_render::{FontKind, Painter, TextStyle};
 use lytra_ui_theme::Theme;
 
-use crate::editor::Editor;
 use crate::highlight::Kind;
 use crate::ime::Caret;
 use crate::menu::Menu;
+use lytra_ui_text::editor::Editor;
 
 /// Extra grid rows hidden under the box (the prompt's header and input line).
 pub const OVERSCAN: u16 = 2;

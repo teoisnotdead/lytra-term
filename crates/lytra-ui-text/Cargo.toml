@@ -1,0 +1,13 @@
+[package]
+name = "lytra-ui-text"
+description = "Text editing for the Lytra apps: a document of lines and a one-line field."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+unicode-width.workspace = true
+
+[lints]
+workspace = true

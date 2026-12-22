@@ -25,11 +25,9 @@ use winit::window::{CursorIcon, ResizeDirection, UserAttentionType, Window, Wind
 use crate::attention;
 use crate::blink::Blink;
 use crate::blocks;
-use crate::buffer::Pos;
 use crate::chrome::{self, Chrome, ChromeHit, ChromeState, TabView};
 use crate::complete::{self, Completion};
 use crate::dialog::{self, Choice, Dialog, Line};
-use crate::editor::{Edit, Editor};
 use crate::file_search::{self, Target};
 use crate::files::{self, Files, Hit as FileHit, KeyResult};
 use crate::find_files::Batch;
@@ -48,6 +46,8 @@ use crate::sidebar::{self, Sidebar, View as SidebarView};
 use crate::tabs::Tabs;
 use crate::tooltip::{Rest, Tip};
 use crate::zoom;
+use lytra_ui_text::buffer::Pos;
+use lytra_ui_text::editor::{Edit, Editor};
 
 const APP_NAME: &str = "Lytra Term";
 const SETTINGS_TITLE: &str = "Settings";

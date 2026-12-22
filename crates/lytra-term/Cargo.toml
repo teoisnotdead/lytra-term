@@ -16,6 +16,7 @@ arboard.workspace = true
 lytra-term-config.workspace = true
 lytra-ui-core.workspace = true
 lytra-ui-theme.workspace = true
+lytra-ui-text.workspace = true
 lytra-ui-render.workspace = true
 lytra-term-terminal.workspace = true
 env_logger.workspace = true

@@ -12,11 +12,11 @@ use lytra_ui_core::{CellSize, Rect};
 use lytra_ui_render::{FontKind, Painter, TextStyle};
 use lytra_ui_theme::Theme;
 
-use crate::buffer::{self, Buffer, Motion, Pos};
 use crate::chrome;
 use crate::ime::Caret;
 use crate::markdown::{self, Markdown, Painted};
 use crate::tooltip::Tip;
+use lytra_ui_text::buffer::{self, Buffer, Motion, Pos};
 
 /// Files larger than this are not opened.
 const MAX_BYTES: u64 = 4 * 1024 * 1024;

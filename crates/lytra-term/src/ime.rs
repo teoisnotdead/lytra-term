@@ -12,7 +12,7 @@ use lytra_ui_render::{Painter, TextStyle};
 use lytra_ui_theme::Theme;
 use unicode_width::UnicodeWidthChar;
 
-use crate::buffer;
+use lytra_ui_text::buffer;
 
 /// Text not yet committed. Never empty.
 #[derive(Debug, Clone, PartialEq, Eq)]

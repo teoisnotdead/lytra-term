@@ -1,13 +1,13 @@
 //! Keyboard: app shortcuts and translation of winit key events into the
 //! terminal layer's key types.
 
-use crate::buffer::Motion;
-use crate::editor::Edit;
 use crate::files::DocKey;
 use crate::panes::Direction;
 use lytra_term_terminal::{
     InputMode, Key as TermKey, Modifiers, NamedKey as TermNamedKey, encode_key,
 };
+use lytra_ui_text::buffer::Motion;
+use lytra_ui_text::editor::Edit;
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
