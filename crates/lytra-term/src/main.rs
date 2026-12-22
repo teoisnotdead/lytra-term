@@ -13,11 +13,13 @@ mod editor;
 mod file_search;
 mod files;
 mod find_files;
+mod handoff;
 mod highlight;
 mod history;
 mod icons;
 mod input_box;
 mod keymap;
+mod launch;
 mod layout;
 mod markdown;
 mod menu;
@@ -34,12 +36,27 @@ use lytra_term_config::Config;
 use winit::event_loop::{ControlFlow, EventLoop};
 
 use crate::app::{App, AppEvent};
+use crate::launch::Launch;
 
 fn main() -> anyhow::Result<()> {
     env_logger::Builder::from_env(
         env_logger::Env::default().default_filter_or("warn,lytra_term=info"),
     )
     .init();
+
+    let launch = Launch::parse(std::env::args_os().skip(1));
+    if launch.in_tab && handoff::send(launch.folder.as_deref()) {
+        return Ok(());
+    }
+    // Shells start in the home folder unless told otherwise, not wherever the
+    // shortcut or the installer ran us. Also, Windows does not let anyone
+    // delete or rename a folder a program is in, and Explorer starts us
+    // inside the one clicked: only the shell should be there.
+    if let Some(home) = dirs::home_dir()
+        && let Err(err) = std::env::set_current_dir(&home)
+    {
+        log::warn!("could not move to {}: {err}", home.display());
+    }
 
     move_old_files();
     let (config, config_error) = Config::load();
@@ -65,7 +82,13 @@ fn main() -> anyhow::Result<()> {
             let _ = proxy.send_event(AppEvent::ConfigChanged);
         });
     }
-    let mut app = App::new(config, config_error.map(|err| err.summary()), proxy);
+    let tabs = proxy.clone();
+    handoff::listen(move |folder| {
+        // Fails only while shutting down.
+        let _ = tabs.send_event(AppEvent::OpenTab(folder));
+    });
+    let config_error = config_error.map(|err| err.summary());
+    let mut app = App::new(config, config_error, proxy, launch.folder);
     event_loop.run_app(&mut app).context("event loop failed")?;
     app.into_result()
 }

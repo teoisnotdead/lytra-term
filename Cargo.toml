@@ -28,6 +28,8 @@ bytemuck = { version = "1.25", features = ["derive"] }
 dirs = "7"
 env_logger = { version = "0.11", default-features = false, features = ["auto-color"] }
 ignore = "0.4"
+# Named pipes without `unsafe`, for opening a tab in a window already there.
+interprocess = "2.4"
 log = "0.4"
 pollster = "1"
 pulldown-cmark = { version = "0.13", default-features = false }

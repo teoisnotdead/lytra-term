@@ -47,6 +47,9 @@ Las dependencias van **siempre hacia abajo**: ningún crate conoce a los que est
    Linux. Lo específico de cada plataforma se aísla (búsqueda de fuentes, shell por defecto).
 7. **Lógica pura separada y testeada.** Codificación de teclas, colores, pestañas, layout, barra de
    pestañas, empaquetado del atlas y configuración no dependen de E/S y tienen tests unitarios.
+8. **Una ventana, un proceso.** Para abrir una pestaña desde fuera (`--new-tab`, el menú del Explorador), el
+   proceso nuevo le pasa la carpeta a la última ventana usada por un *named pipe* con su id
+   (`handoff.rs`) y termina; si ninguna responde, abre la suya. Solo en Windows.
 
 ## Flujo de un frame
 

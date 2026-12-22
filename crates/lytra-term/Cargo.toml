@@ -28,6 +28,7 @@ winit.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 clipboard-win.workspace = true
+interprocess.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
@@ -49,3 +50,32 @@ icons = ["../../assets/icon/lytra-term.ico"]
 installer-mode = "currentUser"
 installer-icon = "../../assets/icon/lytra-term.ico"
 languages = ["Spanish", "English"]
+# "Open Lytra Term in new tab / window" in Explorer's menu for a folder and
+# for the empty space inside one (Windows 11: Shift + right click, or "Show
+# more options"). The section that starts with "un." runs when uninstalling.
+preinstall-section = '''
+LangString menuTab ${LANG_SPANISH} "Abrir Lytra Term en una pestaña nueva"
+LangString menuTab ${LANG_ENGLISH} "Open Lytra Term in new tab"
+LangString menuWindow ${LANG_SPANISH} "Abrir Lytra Term en una ventana nueva"
+LangString menuWindow ${LANG_ENGLISH} "Open Lytra Term in new window"
+
+!macro ExplorerMenu WHERE NAME TEXT OPTION
+  WriteRegStr HKCU "Software\Classes\${WHERE}\shell\${NAME}" "" "${TEXT}"
+  WriteRegStr HKCU "Software\Classes\${WHERE}\shell\${NAME}" "Icon" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
+  WriteRegStr HKCU "Software\Classes\${WHERE}\shell\${NAME}\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" ${OPTION} $\"%V$\""
+!macroend
+
+Section ExplorerMenu
+  !insertmacro ExplorerMenu "Directory" "LytraTermTab" "$(menuTab)" "--new-tab"
+  !insertmacro ExplorerMenu "Directory" "LytraTermWindow" "$(menuWindow)" "--new-window"
+  !insertmacro ExplorerMenu "Directory\Background" "LytraTermTab" "$(menuTab)" "--new-tab"
+  !insertmacro ExplorerMenu "Directory\Background" "LytraTermWindow" "$(menuWindow)" "--new-window"
+SectionEnd
+
+Section un.ExplorerMenu
+  DeleteRegKey HKCU "Software\Classes\Directory\shell\LytraTermTab"
+  DeleteRegKey HKCU "Software\Classes\Directory\shell\LytraTermWindow"
+  DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\LytraTermTab"
+  DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\LytraTermWindow"
+SectionEnd
+'''

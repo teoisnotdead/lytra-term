@@ -23,7 +23,9 @@ webview.
 - [x] Bash (también Git Bash en Windows) con lo mismo que PowerShell: bloques, caja de entrada, historial de `~/.bash_history`, autocompletado y coloreado. Se elige con `[shell] program`
 - [ ] Zsh, el shell de macOS, con lo mismo
 - [x] Explorador de archivos: los archivos y carpetas que ignora `.gitignore` se ven más apagados, como en VS Code
+- [x] La terminal se abre en tu carpeta de usuario (`~`), o en la de `[shell] working_directory`
 - [x] Una pestaña o un panel nuevo se abre en la carpeta de la terminal en la que estás (p. ej. desde `lytra-web` se abre en `lytra-web`)
+- [x] Menú del Explorador de Windows (con el instalador): `Shift` + clic derecho en una carpeta, o en el espacio vacío dentro de ella, abre Lytra Term ahí en una pestaña nueva (de la última ventana usada) o en una ventana nueva
 - [x] Barra lateral: se arrastra su línea para agrandarla o achicarla (hasta la mitad de la ventana)
 - [x] Explorador de archivos en la barra lateral (botón arriba a la izquierda o `Ctrl+Shift+B`): sigue la carpeta del shell; doble clic en una carpeta hace `cd`, en un archivo escribe su ruta
 - [x] Editor de archivos: clic en un archivo del explorador y se abre a la derecha, una pestaña por archivo. Se edita como en cualquier editor (selección con Shift o arrastrando, `Ctrl+Z` / `Ctrl+Y`, `Ctrl+C` / `X` / `V`, `Ctrl+A`) y `Ctrl+S` guarda; un punto ● marca los cambios sin guardar. `Esc` o un clic en la terminal le devuelven el teclado
@@ -58,6 +60,10 @@ Instala en `%LOCALAPPDATA%\Lytra Term` sin pedir administrador, con acceso en el
 "Aplicaciones instaladas". La configuración y el historial (`%APPDATA%\lytra-term`) no se tocan. Para actualizar,
 cierra Lytra Term y abre el instalador nuevo: si está abierta, el instalador avisa y, al aceptar, la
 cierra con todo lo que tenga en marcha.
+
+También añade al menú del Explorador "Abrir Lytra Term en una pestaña nueva" y "… en una ventana nueva"
+(`Shift` + clic derecho, o "Mostrar más opciones"); al desinstalar se quitan. Lo mismo desde una terminal:
+`lytra-term --new-tab <carpeta>` y `lytra-term --new-window <carpeta>`.
 
 | Atajo | Acción |
 |---|---|

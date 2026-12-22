@@ -31,6 +31,7 @@ use crate::editor::{Edit, Editor};
 use crate::file_search::{self, Target};
 use crate::files::{self, Files, Hit as FileHit, KeyResult};
 use crate::find_files::Batch;
+use crate::handoff;
 use crate::highlight::{self, Kind, Programs};
 use crate::history::History;
 use crate::input_box::{self, BoxView, View};
@@ -65,6 +66,8 @@ pub enum AppEvent {
     ConfigChanged,
     /// Results of the search in the files.
     FoundInFiles(Batch),
+    /// Another process asks for a tab here, in this folder if it gave one.
+    OpenTab(Option<PathBuf>),
 }
 
 /// Forwards session events to the winit event loop.
@@ -367,6 +370,8 @@ pub struct App {
     observer: Arc<dyn SessionObserver>,
     /// Brings results from other threads.
     proxy: EventLoopProxy<AppEvent>,
+    /// Where the first tab opens, if the command line said.
+    first_folder: Option<PathBuf>,
     ui: Option<Ui>,
     tabs: Tabs<Tab>,
     next_session: u64,
@@ -412,6 +417,7 @@ impl App {
         config: Config,
         config_error: Option<String>,
         proxy: EventLoopProxy<AppEvent>,
+        first_folder: Option<PathBuf>,
     ) -> Self {
         let font_size = zoom::load(config.font.size).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
         let syntax = syntax(&config);
@@ -420,6 +426,7 @@ impl App {
             config_error,
             observer: Arc::new(ProxyObserver(proxy.clone())),
             proxy,
+            first_folder,
             ui: None,
             tabs: Tabs::default(),
             next_session: 1,
@@ -504,7 +511,8 @@ impl App {
         let cell = renderer.cell_size();
         let gap = (PANE_GAP * scale as f32).round().max(1.0);
         self.ui = Some(Ui { window, renderer, chrome, content, frame, cell, gap });
-        self.open_tab().context("could not open the first tab")?;
+        let folder = self.first_folder.take();
+        self.open_tab(folder).context("could not open the first tab")?;
         self.render();
         if let Some(ui) = &self.ui {
             ui.window.set_visible(true);
@@ -605,12 +613,14 @@ impl App {
         self.request_redraw();
     }
 
-    /// Starts a shell sized for `layout`, in the folder of the focused one.
-    fn spawn_pane(&mut self, layout: Layout) -> anyhow::Result<Pane> {
+    /// Starts a shell sized for `layout`, in `folder` or, without one, in the
+    /// folder of the focused shell.
+    fn spawn_pane(&mut self, layout: Layout, folder: Option<PathBuf>) -> anyhow::Result<Pane> {
         let id = SessionId(self.next_session);
         self.next_session += 1;
 
-        let working_directory = self.new_shell_folder();
+        let working_directory =
+            folder.filter(|folder| folder.is_dir()).or_else(|| self.new_shell_folder());
         let configured = &self.config.shell;
         let integrate = configured.integration;
         let shell = self
@@ -646,10 +656,11 @@ impl App {
         })
     }
 
-    fn open_tab(&mut self) -> anyhow::Result<()> {
+    /// Opens a tab in `folder` or, without one, in the focused shell's.
+    fn open_tab(&mut self, folder: Option<PathBuf>) -> anyhow::Result<()> {
         let Some(ui) = &self.ui else { return Ok(()) };
         let layout = Layout::compute(ui.content, ui.cell, ui.frame);
-        let pane = self.spawn_pane(layout)?;
+        let pane = self.spawn_pane(layout, folder)?;
         self.tabs.open(Tab::new(Panes::new(pane)));
         self.relayout();
         self.on_active_tab_changed();
@@ -660,7 +671,7 @@ impl App {
     fn split(&mut self, axis: Axis) -> anyhow::Result<()> {
         let Some(layout) = self.focused_pane().map(|pane| pane.layout) else { return Ok(()) };
         // Started at the old size; `relayout` gives it its own right away.
-        let pane = self.spawn_pane(layout)?;
+        let pane = self.spawn_pane(layout, None)?;
         if let Some(tab) = self.tabs.active_mut() {
             tab.panes.split(axis, pane);
         }
@@ -1525,6 +1536,18 @@ impl App {
         self.request_redraw();
     }
 
+    /// A tab asked for from outside (Explorer's menu): opens it and brings
+    /// the window to the front.
+    fn open_tab_from_outside(&mut self, folder: Option<PathBuf>) {
+        if let Err(err) = self.open_tab(folder) {
+            log::error!("could not open a new tab: {err:#}");
+        }
+        if let Some(ui) = &self.ui {
+            ui.window.set_minimized(false);
+            ui.window.focus_window();
+        }
+    }
+
     fn select_tab(&mut self, index: usize) {
         if self.tabs.select(index) {
             self.on_active_tab_changed();
@@ -1534,7 +1557,7 @@ impl App {
     fn run_action(&mut self, action: Action) {
         match action {
             Action::NewTab => {
-                if let Err(err) = self.open_tab() {
+                if let Err(err) = self.open_tab(None) {
                     log::error!("could not open a new tab: {err:#}");
                 }
             }
@@ -2736,6 +2759,7 @@ impl ApplicationHandler<AppEvent> for App {
                 self.sidebar.search.receive(batch);
                 self.request_redraw();
             }
+            AppEvent::OpenTab(folder) => self.open_tab_from_outside(folder),
         }
     }
 
@@ -2758,6 +2782,9 @@ impl ApplicationHandler<AppEvent> for App {
             }
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
+                if focused {
+                    handoff::remember_window();
+                }
                 self.blink.reset(Instant::now());
                 self.request_redraw();
             }
