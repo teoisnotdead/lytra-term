@@ -33,8 +33,6 @@ const LEFT_PAD: f32 = 8.0;
 const HEADER: f32 = 36.0;
 const BUTTON: f32 = 26.0;
 const FONT_SIZE: f32 = 12.5;
-/// A folder with more entries than this shows only the first ones.
-const MAX_ENTRIES: usize = 2000;
 
 /// One line of the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -357,11 +355,16 @@ fn list_dir(dir: &Path) -> Vec<(PathBuf, bool)> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut items: Vec<(PathBuf, bool)> = entries
         .flatten()
-        .take(MAX_ENTRIES)
         .map(|entry| {
-            // Follows links: a link to a folder opens like one.
-            let is_dir = entry.path().is_dir();
-            (entry.path(), is_dir)
+            let path = entry.path();
+            // The listing already tells folders from files. Only links are
+            // looked up, one by one, which is slow: a link to a folder opens
+            // like one.
+            let is_dir = match entry.file_type() {
+                Ok(kind) if !kind.is_symlink() => kind.is_dir(),
+                _ => path.is_dir(),
+            };
+            (path, is_dir)
         })
         .collect();
     items.sort_by_cached_key(|(path, is_dir)| {
@@ -416,6 +419,26 @@ mod tests {
         assert_eq!(top[0].0, 0, "the folder itself on top");
         assert_eq!(&top[1..], [(1, "assets"), (1, "Docs"), (1, "src"), (1, "A.md"), (1, "b.txt")]);
         assert!(!sidebar.set_root(root), "same folder: nothing to do");
+    }
+
+    #[test]
+    fn a_folder_with_thousands_of_files_shows_them_all() {
+        let root = temp_tree("many");
+        // Written last to first, so that the order of the disk is not enough.
+        let files: Vec<String> = (0..2500).map(|i| format!("nota {i:04}.md")).collect();
+        for file in files.iter().rev() {
+            std::fs::write(root.join(file), "").expect("file");
+        }
+        std::fs::create_dir(root.join("zz last")).expect("folder");
+        let mut sidebar = Sidebar::default();
+        sidebar.set_root(root.clone());
+        let shown = names(&sidebar);
+        assert_eq!(&shown[1..5], [(1, "assets"), (1, "Docs"), (1, "src"), (1, "zz last")]);
+        let notes: Vec<&str> =
+            shown.iter().map(|(_, name)| *name).filter(|name| name.starts_with("nota")).collect();
+        assert_eq!(notes.len(), files.len());
+        assert_eq!(notes, files);
+        std::fs::remove_dir_all(root).expect("clean up");
     }
 
     #[test]
