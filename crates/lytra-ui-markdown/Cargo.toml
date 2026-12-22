@@ -1,0 +1,16 @@
+[package]
+name = "lytra-ui-markdown"
+description = "Markdown for the Lytra apps: parsed into blocks, laid out and drawn."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+lytra-ui-core.workspace = true
+lytra-ui-render.workspace = true
+lytra-ui-theme.workspace = true
+pulldown-cmark.workspace = true
+
+[lints]
+workspace = true

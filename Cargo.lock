@@ -1024,10 +1024,10 @@ dependencies = [
  "lytra-term-config",
  "lytra-term-terminal",
  "lytra-ui-core",
+ "lytra-ui-markdown",
  "lytra-ui-render",
  "lytra-ui-text",
  "lytra-ui-theme",
- "pulldown-cmark",
  "regex",
  "unicode-width",
  "winit",
@@ -1066,6 +1066,16 @@ version = "0.1.0"
 dependencies = [
  "bitflags 2.13.2",
  "serde",
+]
+
+[[package]]
+name = "lytra-ui-markdown"
+version = "0.1.0"
+dependencies = [
+ "lytra-ui-core",
+ "lytra-ui-render",
+ "lytra-ui-theme",
+ "pulldown-cmark",
 ]
 
 [[package]]

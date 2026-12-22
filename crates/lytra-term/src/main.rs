@@ -21,7 +21,6 @@ mod input_box;
 mod keymap;
 mod launch;
 mod layout;
-mod markdown;
 mod menu;
 mod panes;
 mod search;

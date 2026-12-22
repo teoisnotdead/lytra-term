@@ -14,8 +14,8 @@ use lytra_ui_theme::Theme;
 
 use crate::chrome;
 use crate::ime::Caret;
-use crate::markdown::{self, Markdown, Painted};
 use crate::tooltip::Tip;
+use lytra_ui_markdown::{Markdown, Painted};
 use lytra_ui_text::buffer::{self, Buffer, Motion, Pos};
 
 /// Files larger than this are not opened.
@@ -73,7 +73,7 @@ struct Rendered {
 
 impl Rendered {
     fn new(text: &str, scroll: f32) -> Self {
-        Self { md: markdown::parse(text), scroll, painted: RefCell::default() }
+        Self { md: lytra_ui_markdown::parse(text), scroll, painted: RefCell::default() }
     }
 
     /// Scrolls by `dy` pixels (positive: down), within the document.
@@ -741,7 +741,8 @@ impl Files {
             let scroll = if max > 0.0 { rendered.scroll.min(max) } else { rendered.scroll };
             let folder = doc.path.parent().map(display_path).unwrap_or_default();
             let title = Some((folder.as_str(), doc.name.as_str()));
-            let painted = markdown::paint(p, theme, &rendered.md, area, scroll, scale, title);
+            let painted =
+                lytra_ui_markdown::paint(p, theme, &rendered.md, area, scroll, scale, title);
             *rendered.painted.borrow_mut() = painted;
             return None;
         }
