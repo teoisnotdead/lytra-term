@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use lytra_term_config::Theme;
-use lytra_term_render::{FontKind, Painter, TextStyle};
 use lytra_ui_core::Rect;
+use lytra_ui_render::{FontKind, Painter, TextStyle};
 
 use crate::editor::Editor;
 use crate::find_files::{self, Batch, FoundFile, MAX_LINES, Options};

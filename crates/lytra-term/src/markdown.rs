@@ -7,8 +7,8 @@
 //! left out; images show their description.
 
 use lytra_term_config::Theme;
-use lytra_term_render::{FontKind, Painter, TextStyle};
 use lytra_ui_core::{Rect, Rgb};
+use lytra_ui_render::{FontKind, Painter, TextStyle};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 /// Sizes in logical pixels (multiplied by the display scale).

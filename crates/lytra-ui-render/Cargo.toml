@@ -1,6 +1,6 @@
 [package]
-name = "lytra-term-render"
-description = "GPU renderer for Lytra Term: draws cell grids with wgpu and a glyph atlas."
+name = "lytra-ui-render"
+description = "Renderer of the Lytra apps: text, icons, boxes and grids of cells, on the CPU or the GPU."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

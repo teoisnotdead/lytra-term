@@ -10,7 +10,7 @@ Las dependencias van **siempre hacia abajo**: ningún crate conoce a los que est
            ┌──────────────────┼────────────────────┐
            ▼                  ▼                    ▼
  ┌─────────────────────┐ ┌───────────────────┐ ┌───────────────────┐
- │ lytra-term-terminal │ │ lytra-term-render │ │ lytra-term-config │
+ │ lytra-term-terminal │ │ lytra-ui-render │ │ lytra-term-config │
  │ PTY + VT            │ │ CPU o GPU (wgpu)  │ │ TOML, temas       │
  └──────────┬──────────┘ └─────────┬─────────┘ └─────────┬─────────┘
             └──────────────────────┼─────────────────────┘
@@ -26,7 +26,7 @@ Las dependencias van **siempre hacia abajo**: ningún crate conoce a los que est
 | `lytra-ui-core` | Tipos de dominio: colores, tamaños, `ScreenSnapshot` (la "foto" de una grilla). | Todo lo demás. |
 | `lytra-term-config` | Leer `config.toml` y los temas de `themes/`, cambiar un ajuste sin tocar el resto del archivo (`edit.rs`), valores por defecto, avisar cuando cambian (un hilo que mira fecha y tamaño cada segundo). | Ventanas, GPU, shells. |
 | `lytra-term-terminal` | Lanzar el shell (ConPTY / PTY Unix), emular VT, codificar teclas, selección. | Ventanas y GPU. |
-| `lytra-term-render` | Dibujar texto, iconos, rectángulos y grillas (CPU o GPU); fuentes y caché de glifos. | Qué es una terminal; winit. |
+| `lytra-ui-render` | Dibujar texto, iconos, rectángulos y grillas (CPU o GPU); fuentes y caché de glifos. | Qué es una terminal; winit. |
 | `lytra-term` | Orquestar: ventana, barra de título propia, eventos, atajos, pestañas, layout, portapapeles. | Detalles de VT o del dibujo. |
 
 ## Decisiones clave
@@ -72,7 +72,7 @@ shell ─▶ ConPTY ─▶ hilo lector (alacritty EventLoop) ─▶ Term (grilla
 
 ## Renderer: CPU por defecto, GPU opcional
 
-`lytra-term-render` tiene dos backends detrás de la misma API (`Painter`): el `Painter` hace el layout de texto y
+`lytra-ui-render` tiene dos backends detrás de la misma API (`Painter`): el `Painter` hace el layout de texto y
 cachea los glifos una sola vez, y cada backend solo rasteriza una lista de `DrawCmd`.
 
 Medido en esta PC (release, 1 pestaña, "Memoria" del Administrador de tareas):
@@ -116,5 +116,5 @@ Conclusiones:
 - **Un backend de dibujo nuevo** (p. ej. Direct2D): implementar `draw(clear, opacity, cmds, cache)` junto a
   `cpu.rs`/`gpu.rs` y añadirlo al `enum Backend` de `renderer.rs`.
 - **Un rasterizador de fuentes nativo** (DirectWrite, Core Text): se enchufa detrás de `FontSystem` en
-  `lytra-term-render/src/font.rs`.
+  `lytra-ui-render/src/font.rs`.
 - **Atajos configurables:** reemplazar la tabla de `keymap::shortcut` por una cargada de `lytra-term-config`.

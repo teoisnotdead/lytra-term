@@ -101,7 +101,7 @@ También añade al menú del Explorador "Abrir Lytra Term en una pestaña nueva"
 | `Esc` | Cerrar la lista; si no hay, borrar la línea |
 
 Configuración: el engranaje de la barra de título (o `Ctrl+,`) abre los ajustes, y su botón "Open config.toml", el archivo, donde están también las opciones avanzadas (argumentos del shell, colores sueltos); ver [`docs/config.example.toml`](docs/config.example.toml).
-Modo de dibujo: `[renderer] backend = "cpu" | "gpu"` (ver `docs/ARCHITECTURE.md` para las mediciones). Logs: `RUST_LOG=lytra_term=debug`.
+Modo de dibujo: `[renderer] backend = "cpu" | "gpu"` (ver `docs/ARCHITECTURE.md` para las mediciones). Logs: `RUST_LOG=lytra=debug`.
 
 ## Desarrollo
 

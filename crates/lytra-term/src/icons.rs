@@ -3,8 +3,8 @@
 //! button. Each is laid out on a 16-unit grid scaled to its `rect`, and
 //! needs the color behind it (`bg`) to hollow its shapes out.
 
-use lytra_term_render::{FontKind, Painter, TextStyle};
 use lytra_ui_core::{Rect, Rgb};
+use lytra_ui_render::{FontKind, Painter, TextStyle};
 
 /// Stroke width, in grid units.
 const STROKE: f32 = 1.5;

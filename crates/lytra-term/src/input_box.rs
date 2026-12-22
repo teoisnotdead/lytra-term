@@ -13,8 +13,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use lytra_term_config::Theme;
-use lytra_term_render::{FontKind, Painter, TextStyle};
 use lytra_ui_core::{BlockStatus, BlockView, CellView, Rect, ScreenSnapshot};
+use lytra_ui_render::{FontKind, Painter, TextStyle};
 
 use crate::editor::Editor;
 use crate::highlight::Kind;

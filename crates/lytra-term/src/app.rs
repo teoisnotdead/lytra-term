@@ -7,13 +7,13 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use lytra_term_config::{Config, RendererBackend, Setting, Theme};
-use lytra_term_render::{BackendKind, FontKind, FontOptions, Painter, Renderer, TextStyle};
 use lytra_term_terminal::{
     GridPoint, Key as TermKey, Link, Modifiers, MouseEvent, NamedKey as TermNamedKey, Session,
     SessionEvent, SessionObserver, ShellCommand, SpawnOptions, Syntax, encode_key, encode_mouse,
     encode_paste,
 };
 use lytra_ui_core::{CellSize, CellStyle, PixelSize, Rect, ScreenSnapshot, SessionId};
+use lytra_ui_render::{BackendKind, FontKind, FontOptions, Painter, Renderer, TextStyle};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
@@ -530,7 +530,7 @@ impl App {
 
         let size = window.inner_size();
         let renderer = Renderer::new(
-            Arc::clone(&window) as Arc<dyn lytra_term_render::WindowTarget>,
+            Arc::clone(&window) as Arc<dyn lytra_ui_render::WindowTarget>,
             PixelSize::new(size.width, size.height),
             self.font_options(window.scale_factor()),
             backend,
@@ -1826,7 +1826,7 @@ impl App {
         if self.tabs.page_index().is_none() {
             self.settings = SettingsPage::new(settings_page::Catalog {
                 themes: Config::default_path().map(|p| Config::themes(&p)).unwrap_or_default(),
-                fonts: lytra_term_render::mono_families(),
+                fonts: lytra_ui_render::mono_families(),
                 shells: lytra_term_terminal::installed_shells(),
                 default_shell: lytra_term_terminal::default_shell(),
                 docs: crate::docs::available(),

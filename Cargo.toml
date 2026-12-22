@@ -14,7 +14,7 @@ license = "MIT OR Apache-2.0"
 lytra-ui-core = { path = "crates/lytra-ui-core" }
 lytra-term-config = { path = "crates/lytra-term-config" }
 lytra-term-terminal = { path = "crates/lytra-term-terminal" }
-lytra-term-render = { path = "crates/lytra-term-render" }
+lytra-ui-render = { path = "crates/lytra-ui-render" }
 
 # External crates
 ab_glyph = "0.2"

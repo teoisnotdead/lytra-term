@@ -1,6 +1,6 @@
 //! The line of text in a small box, like those of the searches.
 
-use lytra_term_render::{Painter, TextStyle};
+use lytra_ui_render::{Painter, TextStyle};
 
 use crate::editor::Editor;
 

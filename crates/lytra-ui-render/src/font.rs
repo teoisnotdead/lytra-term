@@ -26,7 +26,7 @@ const DEFAULT_MONO_FAMILIES: &[&str] = &[
     "Courier New",
 ];
 
-/// Warp's terminal font, shipped inside Lytra Term (MIT / Bitstream Vera license,
+/// Warp's terminal font, shipped inside the app (MIT / Bitstream Vera license,
 /// see `fonts/Hack-LICENSE.md`) so it is there on every system. An installed
 /// copy is preferred.
 const BUNDLED_FAMILY: &str = "Hack";
@@ -393,7 +393,7 @@ fn cell_metrics(font: &Font, px: f32) -> CellMetrics {
     }
 }
 
-/// The font Lytra Term ships with, when `family` names it.
+/// The font the app ships with, when `family` names it.
 fn load_bundled(family: &str) -> Option<(Font, Option<Font>)> {
     if normalize(family) != normalize(BUNDLED_FAMILY) {
         return None;

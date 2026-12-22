@@ -10,9 +10,9 @@
 use std::path::{Path, PathBuf};
 
 use lytra_term_config::{BUILTIN_THEMES, Config, RendererBackend, Setting, Theme};
-use lytra_term_render::{FontKind, Painter, TextStyle};
 use lytra_term_terminal::{InstalledShell, ShellCommand};
 use lytra_ui_core::{Rect, Rgb};
+use lytra_ui_render::{FontKind, Painter, TextStyle};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::icons;

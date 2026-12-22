@@ -82,7 +82,7 @@ impl GpuBackend {
 
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                label: Some("lytra-term"),
+                label: Some("lytra-ui"),
                 required_limits:
                     wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits()),
                 // A terminal allocates a handful of small buffers: small
@@ -141,7 +141,7 @@ impl GpuBackend {
         });
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("lytra-term bind group layout"),
+            label: Some("lytra-ui bind group layout"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
@@ -172,7 +172,7 @@ impl GpuBackend {
             ],
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("lytra-term bind group"),
+            label: Some("lytra-ui bind group"),
             layout: &bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
@@ -188,7 +188,7 @@ impl GpuBackend {
         });
 
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("lytra-term pipeline layout"),
+            label: Some("lytra-ui pipeline layout"),
             bind_group_layouts: &[Some(&bind_group_layout)],
             immediate_size: 0,
         });
@@ -196,7 +196,7 @@ impl GpuBackend {
             0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Uint32, 4 => Float32
         ];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("lytra-term pipeline"),
+            label: Some("lytra-ui pipeline"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
                 module: &shader,

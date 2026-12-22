@@ -43,10 +43,8 @@ use crate::app::{App, AppEvent};
 use crate::launch::Launch;
 
 fn main() -> anyhow::Result<()> {
-    env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or("warn,lytra_term=info"),
-    )
-    .init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,lytra=info"))
+        .init();
 
     let launch = Launch::parse(std::env::args_os().skip(1));
     if launch.in_tab && handoff::send(launch.folder.as_deref()) {

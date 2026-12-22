@@ -1022,9 +1022,9 @@ dependencies = [
  "interprocess",
  "log",
  "lytra-term-config",
- "lytra-term-render",
  "lytra-term-terminal",
  "lytra-ui-core",
+ "lytra-ui-render",
  "pulldown-cmark",
  "regex",
  "unicode-width",
@@ -1046,25 +1046,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lytra-term-render"
-version = "0.1.0"
-dependencies = [
- "ab_glyph",
- "ab_glyph_rasterizer",
- "bytemuck",
- "dirs",
- "log",
- "lytra-ui-core",
- "pollster",
- "raw-window-handle",
- "softbuffer",
- "thiserror 2.0.21",
- "ttf-parser",
- "unicode-width",
- "wgpu",
-]
-
-[[package]]
 name = "lytra-term-terminal"
 version = "0.1.0"
 dependencies = [
@@ -1082,6 +1063,25 @@ version = "0.1.0"
 dependencies = [
  "bitflags 2.13.2",
  "serde",
+]
+
+[[package]]
+name = "lytra-ui-render"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "ab_glyph_rasterizer",
+ "bytemuck",
+ "dirs",
+ "log",
+ "lytra-ui-core",
+ "pollster",
+ "raw-window-handle",
+ "softbuffer",
+ "thiserror 2.0.21",
+ "ttf-parser",
+ "unicode-width",
+ "wgpu",
 ]
 
 [[package]]

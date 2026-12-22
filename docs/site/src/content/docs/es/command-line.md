@@ -19,10 +19,10 @@ Con el instalador, `Shift` + clic derecho en una carpeta, o en el espacio vacío
 Lytra Term escribe avisos en la salida de errores, y la variable `RUST_LOG` da más detalle. En Windows hay que mandarlos a un archivo, porque el programa no tiene consola:
 
 ```powershell title="Windows"
-$env:RUST_LOG = "lytra_term=debug"
+$env:RUST_LOG = "lytra=debug"
 Start-Process "$env:LOCALAPPDATA\Lytra Term\lytra-term.exe" -RedirectStandardError avisos.txt
 ```
 
 ```sh title="macOS y Linux"
-RUST_LOG=lytra_term=debug lytra-term
+RUST_LOG=lytra=debug lytra-term
 ```

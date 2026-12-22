@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 
 use ignore::WalkBuilder;
 use lytra_term_config::Theme;
-use lytra_term_render::{FontKind, Painter, TextStyle};
 use lytra_ui_core::Rect;
+use lytra_ui_render::{FontKind, Painter, TextStyle};
 
 use crate::chrome::{self, ICON_CLOSE};
 use crate::file_search::FileSearch;
