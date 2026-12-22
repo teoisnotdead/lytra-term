@@ -173,6 +173,8 @@ pub struct BoxView<'a> {
     pub scale: f32,
     pub cell_height: f32,
     pub view: &'a View,
+    /// The branch the folder is on now; the header says the one it was on.
+    pub branch: Option<&'a str>,
     /// A program has the whole screen: only the folder and branch show, in
     /// the little height left.
     pub strip: bool,
@@ -225,13 +227,13 @@ pub fn paint<'a>(p: &mut Painter<'_>, theme: &Theme, b: &BoxView<'a>) -> Option<
         // In a narrow pane the branch keeps up to a third of the room and
         // the folder takes the rest.
         let room = (r.x + r.w - (b.text_x - r.x) - x).max(0.0);
-        let branch_w = prompt.branch.as_ref().map_or(0.0, |branch| {
+        let branch_w = b.branch.map_or(0.0, |branch| {
             s(8.0) + chip_width(p, b.scale, None, branch).min((room / 3.0).floor())
         });
         let at = |x: f32, w: f32| Rect::new(x, chip_y, w, chip_h);
         let path_room = at(x, room - branch_w);
         x += chip(p, theme, path_room, b.scale, folder_icon, &prompt.path, theme.foreground);
-        if let Some(branch) = &prompt.branch {
+        if let Some(branch) = b.branch {
             let rect = at(x + s(8.0), branch_w - s(8.0));
             chip(p, theme, rect, b.scale, None, branch, theme.normal[2]);
         }

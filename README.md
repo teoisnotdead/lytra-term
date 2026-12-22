@@ -40,7 +40,7 @@ webview.
 - [x] Búsqueda global en la barra lateral (icono de la lupa o `Ctrl+Shift+F`): busca en los archivos de la carpeta mientras escribes, sin los que ignora `.gitignore`; un clic en un resultado abre el archivo en esa línea. `Aa` distingue mayúsculas y `.*` busca con expresiones regulares
 - [x] Bloques estilo Warp en PowerShell: cabecera con carpeta, rama git y duración; fondo rojo si falla
 - [x] La pestaña muestra la carpeta actual
-- [x] Caja de entrada abajo estilo Warp: chips de carpeta y rama git, Ctrl+C limpia
+- [x] Caja de entrada abajo estilo Warp: chips de carpeta y rama git, Ctrl+C limpia. La rama se mantiene al día aunque la cambie un programa abierto (Claude Code)
 - [x] Coloreado de la línea: programa en verde, subcomando en azul
 - [x] Panel de historial (↑) estilo Warp: título, hace cuánto se ejecutó cada comando y guía de teclas; compartido entre pestañas e incluye el historial de PowerShell (PSReadLine). Las horas se guardan en `%APPDATA%\lytra-term\history.tsv`
 - [x] Autocompletado con Tab (programas, archivos y carpetas) y sugerencia en gris del historial (Tab o → la acepta)

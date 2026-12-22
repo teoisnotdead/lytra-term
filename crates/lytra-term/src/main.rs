@@ -11,6 +11,7 @@ mod docs;
 mod file_search;
 mod files;
 mod find_files;
+mod git_branch;
 mod handoff;
 mod highlight;
 mod history;

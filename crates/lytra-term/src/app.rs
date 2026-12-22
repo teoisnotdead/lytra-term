@@ -36,6 +36,7 @@ use crate::dialog::{self, Choice, Dialog, Line};
 use crate::file_search::{self, Target};
 use crate::files::{self, Files, Hit as FileHit, KeyResult};
 use crate::find_files::Batch;
+use crate::git_branch::GitBranch;
 use crate::handoff;
 use crate::highlight::{self, Kind, Programs};
 use crate::history::History;
@@ -108,6 +109,8 @@ struct Pane {
     search: Option<Search>,
     /// How the last frame showed this pane (prompt, scrolled rows).
     view: View,
+    /// The git branch its folder is on.
+    branch: GitBranch,
     /// The shell has printed something; until then a loading message shows.
     ready: bool,
     /// Where the pane is in the window, below its bar.
@@ -684,6 +687,7 @@ impl App {
             menu: None,
             search: None,
             view: View::default(),
+            branch: GitBranch::default(),
             ready: false,
             layout,
             header: None,
@@ -1380,6 +1384,9 @@ impl App {
                     if pane.view.prompt.is_none() && pane.session.prompt_below() {
                         pane.view.prompt = pane.view.last_prompt.clone();
                     }
+                    let waiting = pane.view.prompt.is_some();
+                    let shown = pane.view.prompt.as_ref().or(pane.view.last_prompt.as_ref());
+                    pane.branch.update(shown, waiting, started);
                 }
                 if let Some(search) = &mut pane.search {
                     if search.stale {
@@ -3107,6 +3114,7 @@ fn paint_pane<'a>(
                 scale,
                 cell_height: layout.cell.height,
                 view: &pane.view,
+                branch: pane.branch.name(),
                 strip: pane.full_screen,
                 editor: &pane.editor,
                 spans: &frame.spans,
@@ -3326,9 +3334,17 @@ impl ApplicationHandler<AppEvent> for App {
         if self.tip_shown != self.mouse.rest.shows(now) {
             self.pacer.pending = true;
         }
+        // A program may have changed the branch right after the last frame.
+        let mut branch_at = None;
+        if let Some(tab) = self.tabs.active_mut() {
+            for (_, pane) in tab.panes.iter_mut() {
+                self.pacer.pending |= pane.branch.check(now);
+                branch_at = branch_at.into_iter().chain(pane.branch.next_check()).min();
+            }
+        }
         if !self.pacer.pending {
             let blink_at = self.blink.next_change(now).filter(|_| blinking);
-            match blink_at.into_iter().chain(tip_at).min() {
+            match blink_at.into_iter().chain(tip_at).chain(branch_at).min() {
                 Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
                 None => event_loop.set_control_flow(ControlFlow::Wait),
             }
