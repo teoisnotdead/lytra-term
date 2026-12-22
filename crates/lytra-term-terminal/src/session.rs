@@ -189,6 +189,10 @@ impl Session {
         {
             let mut term = self.term.lock();
             drop_stale_headers(&mut term);
+            // On Windows it is ConPTY who paints, and it wraps on its own.
+            if !cfg!(windows) {
+                keep_prompt_rows(&mut term, usize::from(grid.cols));
+            }
             term.resize(Dims(grid));
         }
         if let Err(err) = self.sender.send(Msg::Resize(window_size(grid, cell))) {
@@ -488,6 +492,37 @@ fn drop_stale_headers<T>(term: &mut Term<T>) {
     }
 }
 
+/// Before the width changes to `cols`: keeps a waiting prompt that its shell
+/// will paint again (Zsh) on as many rows as it takes now.
+///
+/// Zsh goes up the rows the prompt took in the old width, clears from there
+/// and paints it. If the terminal wrapped the header for the new width, that
+/// would be too far in a wider pane, erasing the block above, and too little
+/// in a narrower one, leaving old rows behind. So its rows are cut, not
+/// wrapped, for the moment Zsh takes.
+fn keep_prompt_rows<T>(term: &mut Term<T>, cols: usize) {
+    let now = term.columns();
+    let Some(top) = find::prompt_line(term).filter(|_| cols != now) else {
+        return;
+    };
+    let last = term.bottommost_line().0;
+    let grid = term.grid_mut();
+    if !header_tag(grid, top, 0).is_some_and(|tag| tag.repainted) {
+        return;
+    }
+    for line in top..=last {
+        let row = &mut grid[Line(line)];
+        row[Column(now - 1)].flags.remove(Flags::WRAPLINE);
+        for col in cols..now {
+            row[Column(col)] = Cell::default();
+        }
+        // Half of a wide character.
+        if cols < now && row[Column(cols - 1)].flags.contains(Flags::WIDE_CHAR) {
+            row[Column(cols - 1)] = Cell::default();
+        }
+    }
+}
+
 /// Finds the command blocks touching the viewport (see [`crate::integration`]).
 fn blocks<T>(term: &Term<T>, display_offset: i32) -> Vec<BlockView> {
     let grid = term.grid();
@@ -709,6 +744,34 @@ mod tests {
         assert_eq!(pieces, [(0, 0, 2), (1, 3, 5), (2, 0, 2)]);
         let tops: Vec<_> = blocks(&term, 0).iter().map(|b| b.top).collect();
         assert_eq!(tops, [3]);
+    }
+
+    /// What Zsh 5.9 writes, recorded from the real one: when the width
+    /// changes it goes up the rows its prompt took before the change.
+    #[test]
+    fn zsh_paints_its_prompt_over_the_old_one() {
+        let header = format!("/private/var/{} git:(feat/x)", "x".repeat(76));
+        let prompt = {
+            let link = "\x1b]8;;lytra-term:block?s=-";
+            let (first, rest) = header.split_at(1);
+            format!("\r\n{link}&t=1&r=1\x07{first}{link}\x07{rest}\x1b]8;;\x07\r\n")
+        };
+        let dims = |cols| Dims(GridSize { cols, rows: 30 });
+        let mut cols: u16 = 180;
+        let mut term = Term::new(Config::default(), &dims(cols), VoidListener);
+        let mut parser = Processor::<StdSyncHandler>::new();
+        parser.advance(&mut term, format!("{prompt}echo hola\r\nhola\r\n{prompt}").as_bytes());
+        for next in [40, 100, 25, 24, 180] {
+            keep_prompt_rows(&mut term, usize::from(next));
+            term.resize(dims(next));
+            let up = 1 + header.len().div_ceil(usize::from(cols));
+            parser.advance(&mut term, format!("\r\x1b[{up}A\x1b[J{prompt}").as_bytes());
+            cols = next;
+            assert_eq!(blocks(&term, 0).len(), 2, "{next}: {:#?}", lines(&term));
+        }
+        let text = lines(&term);
+        assert_eq!(text[..7], ["", &header, "echo hola", "hola", "", &header, ""]);
+        assert_eq!(term.grid().cursor.point, Point::new(Line(6), Column(0)));
     }
 
     #[test]

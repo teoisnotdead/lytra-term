@@ -2,7 +2,8 @@
 //! terminal knows where each command block starts and how it ended.
 //!
 //! The shell tags every prompt header with an OSC 8 hyperlink whose URI is
-//! `lytra-term:block?s=<0|1|->&d=<ms>`, plus `&t=1` on the first character. Because the tag is stored in the grid
+//! `lytra-term:block?s=<0|1|->&d=<ms>`, plus `&t=1` on the first character
+//! (`&t=1&r=1` in Zsh, see [`BlockMark::repainted`]). Because the tag is stored in the grid
 //! cells, block boundaries move with the text when it scrolls or reflows,
 //! with no bookkeeping of line numbers on our side.
 
@@ -28,6 +29,8 @@ pub(crate) struct BlockMark {
     pub duration_ms: Option<u64>,
     /// This is the first character of the header.
     pub start: bool,
+    /// The shell itself paints the header again when the width changes.
+    pub repainted: bool,
 }
 
 /// Parses a header tag URI; `None` if it is not one of ours.
@@ -40,6 +43,7 @@ pub(crate) fn parse_block_uri(uri: &str) -> Option<BlockMark> {
             Some(("s", "1")) => mark.succeeded = Some(false),
             Some(("d", ms)) => mark.duration_ms = ms.parse().ok(),
             Some(("t", "1")) => mark.start = true,
+            Some(("r", "1")) => mark.repainted = true,
             _ => {}
         }
     }
@@ -247,18 +251,26 @@ mod tests {
     #[test]
     fn parses_block_uris() {
         let mark = parse_block_uri("lytra-term:block?s=1&d=117");
-        let expected = BlockMark { succeeded: Some(false), duration_ms: Some(117), start: false };
+        let expected =
+            BlockMark { succeeded: Some(false), duration_ms: Some(117), ..Default::default() };
         assert_eq!(mark, Some(expected));
         let start = parse_block_uri("lytra-term:block?s=1&d=117&t=1");
         assert_eq!(start, Some(BlockMark { start: true, ..expected }));
+        let zsh = parse_block_uri("lytra-term:block?s=1&d=117&t=1&r=1");
+        assert_eq!(zsh, Some(BlockMark { start: true, repainted: true, ..expected }));
         assert_eq!(parse_block_uri("lytra-term:block?s=-"), Some(BlockMark::default()));
         assert_eq!(parse_block_uri("https://example.com"), None);
     }
 
     #[test]
     fn blocks_take_status_from_the_next_header() {
-        let ok = BlockMark { succeeded: Some(true), duration_ms: Some(5), start: true };
-        let failed = BlockMark { succeeded: Some(false), duration_ms: Some(9), start: true };
+        let mark = |ok, ms| BlockMark {
+            succeeded: Some(ok),
+            duration_ms: Some(ms),
+            start: true,
+            ..Default::default()
+        };
+        let (ok, failed) = (mark(true, 5), mark(false, 9));
         let headers = [(-3, BlockMark::default()), (2, ok), (6, failed)];
         let blocks = assemble_blocks(&headers, 9, 1);
         let summary: Vec<_> =

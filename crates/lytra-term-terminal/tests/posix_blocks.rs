@@ -248,7 +248,11 @@ fn zsh_gets_its_own_files_back() {
 #[test]
 #[ignore = "starts a real Zsh"]
 fn zsh_keeps_its_blocks_when_the_width_changes() {
-    let mut shell = Shell::zsh(16, repository("zsh-resize"), "");
+    // On Windows ConPTY wraps the header on its own, and there Zsh does erase
+    // the text above. Elsewhere, long enough to wrap in most of these widths.
+    let long = if cfg!(windows) { 0 } else { 40 };
+    let folder = repository(&format!("zsh-resize{}", "x".repeat(long)));
+    let mut shell = Shell::zsh(16, folder, "");
     shell.run("echo hola", 2);
     // Zsh prints its prompt again each time.
     for cols in [40, 100, 25, GRID.cols] {
@@ -258,5 +262,9 @@ fn zsh_keeps_its_blocks_when_the_width_changes() {
     shell.run("echo chao", 3);
     let status: Vec<_> = shell.snapshot.blocks.iter().map(|b| b.status).collect();
     use BlockStatus::{Open, Succeeded};
-    assert_eq!(status, [Succeeded, Succeeded, Open], "{:#?}", shell.rows());
+    let rows = shell.rows();
+    assert_eq!(status, [Succeeded, Succeeded, Open], "{rows:#?}");
+    for text in ["hola", "chao"].iter().filter(|_| !cfg!(windows)) {
+        assert_eq!(rows.iter().filter(|row| *row == text).count(), 1, "{rows:#?}");
+    }
 }

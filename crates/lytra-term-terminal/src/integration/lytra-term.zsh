@@ -115,7 +115,8 @@ __lytra_term_prompt() {
         lead=
         __lytra_term_top=
     fi
-    PS1=$lead$link$'&t=1\a\e[38;2;178;178;178m%}${__lytra_term_first}'
+    # "r=1": Zsh paints it all again when the width changes.
+    PS1=$lead$link$'&t=1&r=1\a\e[38;2;178;178;178m%}${__lytra_term_first}'
     PS1+=$link$'\a%}${__lytra_term_rest}%{\e[0m\e]8;;\a%}\n'
     RPS1=
 }
