@@ -10,7 +10,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use lytra_term_core::{BlockStatus, BlockView};
+use lytra_ui_core::{BlockStatus, BlockView};
 
 use crate::ShellCommand;
 

@@ -1,4 +1,4 @@
-//! Shared domain types for Lytra Term.
+//! Shared domain types for the Lytra apps.
 //!
 //! This crate is the bottom of the dependency graph: it must stay free of
 //! platform, GPU and terminal-emulation dependencies so every other crate can

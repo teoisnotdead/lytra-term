@@ -5,7 +5,7 @@
 //! CPU or GPU backend then rasterizes. Text layout and glyph caching happen
 //! here, once, for both backends.
 
-use lytra_term_core::{CellSize, CellStyle, CursorShape, Rect, Rgb, ScreenSnapshot};
+use lytra_ui_core::{CellSize, CellStyle, CursorShape, Rect, Rgb, ScreenSnapshot};
 
 use crate::emoji::EMOJI_VARIANT;
 use crate::font::{CellMetrics, FontKind, FontSystem, GlyphKey};

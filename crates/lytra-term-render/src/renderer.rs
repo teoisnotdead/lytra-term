@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use lytra_term_core::{CellSize, PixelSize, Rgb};
+use lytra_ui_core::{CellSize, PixelSize, Rgb};
 
 use crate::WindowTarget;
 use crate::cpu::{CpuBackend, CpuError};

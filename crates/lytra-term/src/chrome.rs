@@ -5,8 +5,8 @@
 //! testing are pure functions of the window width, so they are unit-tested.
 
 use lytra_term_config::Theme;
-use lytra_term_core::{Rect, Rgb};
 use lytra_term_render::{FontKind, Painter, TextStyle};
+use lytra_ui_core::{Rect, Rgb};
 use winit::window::ResizeDirection;
 
 /// Sizes in logical pixels (multiplied by the display scale).

@@ -8,8 +8,8 @@
 use std::ops::Range;
 
 use lytra_term_config::Theme;
-use lytra_term_core::{Rect, Rgb};
 use lytra_term_render::{Painter, TextStyle};
+use lytra_ui_core::{Rect, Rgb};
 use unicode_width::UnicodeWidthChar;
 
 use crate::buffer;

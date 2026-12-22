@@ -16,7 +16,7 @@ use alacritty_terminal::term::{self, Term, TermMode};
 use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi::{CursorShape as VteCursorShape, CursorStyle};
 use lytra_term_config::Theme;
-use lytra_term_core::{
+use lytra_ui_core::{
     BlockView, CellSize, CellStyle, CellView, CursorShape, CursorView, GridSize, ScreenSnapshot,
     SessionId,
 };

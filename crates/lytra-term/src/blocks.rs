@@ -5,8 +5,8 @@
 //! draws.
 
 use lytra_term_config::Theme;
-use lytra_term_core::{BlockStatus, Rect, ScreenSnapshot};
 use lytra_term_render::Painter;
+use lytra_ui_core::{BlockStatus, Rect, ScreenSnapshot};
 
 /// Width of the colored edge of a failed block, in logical pixels.
 const ERROR_EDGE: f32 = 3.0;
@@ -84,7 +84,7 @@ pub fn format_duration(ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lytra_term_core::{BlockView, GridSize};
+    use lytra_ui_core::{BlockView, GridSize};
 
     #[test]
     fn durations_like_warp() {

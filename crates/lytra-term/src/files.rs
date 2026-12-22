@@ -9,8 +9,8 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use lytra_term_config::Theme;
-use lytra_term_core::{CellSize, Rect};
 use lytra_term_render::{FontKind, Painter, TextStyle};
+use lytra_ui_core::{CellSize, Rect};
 
 use crate::buffer::{self, Buffer, Motion, Pos};
 use crate::chrome;

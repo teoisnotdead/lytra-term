@@ -1022,9 +1022,9 @@ dependencies = [
  "interprocess",
  "log",
  "lytra-term-config",
- "lytra-term-core",
  "lytra-term-render",
  "lytra-term-terminal",
+ "lytra-ui-core",
  "pulldown-cmark",
  "regex",
  "unicode-width",
@@ -1038,19 +1038,11 @@ version = "0.1.0"
 dependencies = [
  "dirs",
  "log",
- "lytra-term-core",
+ "lytra-ui-core",
  "serde",
  "thiserror 2.0.21",
  "toml",
  "toml_edit",
-]
-
-[[package]]
-name = "lytra-term-core"
-version = "0.1.0"
-dependencies = [
- "bitflags 2.13.2",
- "serde",
 ]
 
 [[package]]
@@ -1062,7 +1054,7 @@ dependencies = [
  "bytemuck",
  "dirs",
  "log",
- "lytra-term-core",
+ "lytra-ui-core",
  "pollster",
  "raw-window-handle",
  "softbuffer",
@@ -1080,8 +1072,16 @@ dependencies = [
  "dirs",
  "log",
  "lytra-term-config",
- "lytra-term-core",
+ "lytra-ui-core",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lytra-ui-core"
+version = "0.1.0"
+dependencies = [
+ "bitflags 2.13.2",
+ "serde",
 ]
 
 [[package]]

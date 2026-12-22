@@ -1,6 +1,6 @@
 //! Where a pane's terminal goes. Pure geometry, no state.
 
-use lytra_term_core::{CellSize, GridSize, Rect};
+use lytra_ui_core::{CellSize, GridSize, Rect};
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Layout {

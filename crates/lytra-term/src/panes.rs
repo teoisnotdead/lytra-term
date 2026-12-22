@@ -8,7 +8,7 @@
 //! Generic over the pane content, so splitting, closing, moving the focus and
 //! the geometry are unit-tested without spawning shells.
 
-use lytra_term_core::Rect;
+use lytra_ui_core::Rect;
 
 pub type PaneId = u32;
 

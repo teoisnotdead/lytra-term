@@ -8,7 +8,7 @@
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use lytra_term_core::{PixelSize, Rgb};
+use lytra_ui_core::{PixelSize, Rgb};
 use softbuffer::AlphaMode;
 
 use crate::WindowTarget;

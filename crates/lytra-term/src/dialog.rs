@@ -7,8 +7,8 @@
 //! unit-tested; only [`Dialog::paint`] draws.
 
 use lytra_term_config::Theme;
-use lytra_term_core::Rect;
 use lytra_term_render::{FontKind, Painter, TextStyle};
+use lytra_ui_core::Rect;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::chrome::{self, Icon};

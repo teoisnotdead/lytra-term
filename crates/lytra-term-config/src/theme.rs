@@ -1,4 +1,4 @@
-use lytra_term_core::Rgb;
+use lytra_ui_core::Rgb;
 use serde::{Deserialize, Serialize};
 
 /// Color theme: terminal colors plus the window chrome.

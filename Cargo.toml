@@ -11,7 +11,7 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 # Internal crates
-lytra-term-core = { path = "crates/lytra-term-core" }
+lytra-ui-core = { path = "crates/lytra-ui-core" }
 lytra-term-config = { path = "crates/lytra-term-config" }
 lytra-term-terminal = { path = "crates/lytra-term-terminal" }
 lytra-term-render = { path = "crates/lytra-term-render" }

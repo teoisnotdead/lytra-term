@@ -10,7 +10,7 @@ license.workspace = true
 alacritty_terminal.workspace = true
 dirs.workspace = true
 lytra-term-config.workspace = true
-lytra-term-core.workspace = true
+lytra-ui-core.workspace = true
 log.workspace = true
 thiserror.workspace = true
 

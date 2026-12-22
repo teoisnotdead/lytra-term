@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-use lytra_term_core::{PixelSize, Rgb};
+use lytra_ui_core::{PixelSize, Rgb};
 use wgpu::util::DeviceExt;
 
 use crate::WindowTarget;

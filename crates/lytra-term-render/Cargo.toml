@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-lytra-term-core.workspace = true
+lytra-ui-core.workspace = true
 bytemuck.workspace = true
 dirs.workspace = true
 ab_glyph.workspace = true

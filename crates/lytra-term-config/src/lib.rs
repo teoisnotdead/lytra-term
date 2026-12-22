@@ -414,7 +414,7 @@ mod tests {
         .expect("valid");
         assert_eq!(cfg.font.size, 14.5);
         assert_eq!(cfg.font.family, FontConfig::default().family);
-        assert_eq!(cfg.theme.background, lytra_term_core::Rgb::hex(0));
+        assert_eq!(cfg.theme.background, lytra_ui_core::Rgb::hex(0));
         assert_eq!(cfg.theme.foreground, Theme::default().foreground);
     }
 
@@ -474,7 +474,7 @@ mod tests {
         .expect("valid");
         let lytra = Theme::builtin("lytra").expect("built in");
         assert_eq!(cfg.theme.background, lytra.background, "from the preset");
-        assert_eq!(cfg.theme.accent, lytra_term_core::Rgb::hex(0xff0000), "overridden");
+        assert_eq!(cfg.theme.accent, lytra_ui_core::Rgb::hex(0xff0000), "overridden");
         assert_ne!(lytra, Theme::default());
         let err = Config::from_toml("[theme]\npreset = \"nope\"\n", Path::new("t.toml"));
         assert!(matches!(err, Err(ConfigError::UnknownTheme { .. })));
@@ -505,15 +505,15 @@ mod tests {
         write(&config, "[theme]\npreset = \"mine\"\naccent = \"#00ff00\"\n");
         let cfg = Config::load_from(&config).expect("valid");
         let lytra = Theme::builtin("lytra").expect("built in");
-        assert_eq!(cfg.theme.background, lytra_term_core::Rgb::hex(0x101010), "from mine.toml");
+        assert_eq!(cfg.theme.background, lytra_ui_core::Rgb::hex(0x101010), "from mine.toml");
         assert_eq!(cfg.theme.foreground, lytra.foreground, "from lytra");
-        assert_eq!(cfg.theme.accent, lytra_term_core::Rgb::hex(0x00ff00), "from config.toml");
+        assert_eq!(cfg.theme.accent, lytra_ui_core::Rgb::hex(0x00ff00), "from config.toml");
 
         // A file named like a built-in theme replaces it.
         write(&themes.join("dark.toml"), "preset = \"dark\"\nforeground = \"#123456\"\n");
         write(&config, "[theme]\npreset = \"dark\"\n");
         let cfg = Config::load_from(&config).expect("valid");
-        assert_eq!(cfg.theme.foreground, lytra_term_core::Rgb::hex(0x123456));
+        assert_eq!(cfg.theme.foreground, lytra_ui_core::Rgb::hex(0x123456));
         assert_eq!(cfg.theme.background, Theme::default().background);
     }
 
@@ -527,7 +527,7 @@ mod tests {
         let found = Config::themes(&config);
         let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["dark", "lytra", "light", "ember", "mine"]);
-        assert_eq!(found[0].1.background, lytra_term_core::Rgb::hex(0x202020), "its file");
+        assert_eq!(found[0].1.background, lytra_ui_core::Rgb::hex(0x202020), "its file");
     }
 
     #[test]
@@ -535,7 +535,7 @@ mod tests {
         let config = temp_config("new-theme");
         std::fs::remove_dir_all(Config::themes_dir(&config)).expect("remove");
         let mut theme = Theme::builtin("ember").expect("built in");
-        theme.accent = lytra_term_core::Rgb::hex(0x00ff00);
+        theme.accent = lytra_ui_core::Rgb::hex(0x00ff00);
         assert_eq!(Config::create_theme(&config, &theme).expect("created"), "my-theme");
         assert_eq!(
             Config::create_theme(&config, &Theme::default()).expect("created"),

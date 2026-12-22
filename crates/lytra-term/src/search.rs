@@ -2,9 +2,9 @@
 //! which match is the current one. `lytra_term_terminal` finds the text.
 
 use lytra_term_config::Theme;
-use lytra_term_core::{Rect, ScreenSnapshot};
 use lytra_term_render::{FontKind, Painter, TextStyle};
 use lytra_term_terminal::{TextMatch, TextPoint};
+use lytra_ui_core::{Rect, ScreenSnapshot};
 
 use crate::chrome::{self, ICON_CLOSE, Icon};
 use crate::editor::Editor;
@@ -232,7 +232,7 @@ impl Bar {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lytra_term_core::GridSize;
+    use lytra_ui_core::GridSize;
 
     fn found(row: usize) -> TextMatch {
         TextMatch { start: TextPoint { row, col: 0 }, end: TextPoint { row, col: 2 } }

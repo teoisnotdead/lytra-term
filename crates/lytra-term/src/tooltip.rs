@@ -4,8 +4,8 @@
 use std::time::{Duration, Instant};
 
 use lytra_term_config::Theme;
-use lytra_term_core::Rect;
 use lytra_term_render::{FontKind, Painter, TextStyle};
+use lytra_ui_core::Rect;
 
 /// How long the pointer rests on a button before its bubble shows.
 const DELAY: Duration = Duration::from_millis(400);

@@ -1,6 +1,6 @@
 [package]
-name = "lytra-term-core"
-description = "Shared, dependency-light domain types used by every Lytra Term crate."
+name = "lytra-ui-core"
+description = "Shared, dependency-light types of the Lytra apps: colors, rectangles and grids of cells."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

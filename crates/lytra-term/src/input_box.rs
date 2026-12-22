@@ -13,8 +13,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use lytra_term_config::Theme;
-use lytra_term_core::{BlockStatus, BlockView, CellView, Rect, ScreenSnapshot};
 use lytra_term_render::{FontKind, Painter, TextStyle};
+use lytra_ui_core::{BlockStatus, BlockView, CellView, Rect, ScreenSnapshot};
 
 use crate::editor::Editor;
 use crate::highlight::Kind;
@@ -416,7 +416,7 @@ fn paint_menu(p: &mut Painter<'_>, theme: &Theme, b: &BoxView<'_>, menu: &Menu, 
     }
 }
 
-fn chip_style(scale: f32, color: lytra_term_core::Rgb) -> TextStyle {
+fn chip_style(scale: f32, color: lytra_ui_core::Rgb) -> TextStyle {
     TextStyle { font: FontKind::Mono, size: (12.0 * scale).round(), color }
 }
 
@@ -424,7 +424,7 @@ fn chip_style(scale: f32, color: lytra_term_core::Rgb) -> TextStyle {
 fn chip_width(p: &mut Painter<'_>, scale: f32, icon: Option<char>, text: &str) -> f32 {
     let s = |v: f32| (v * scale).round();
     let icon_w = if icon.is_some() { s(18.0) } else { 0.0 };
-    let style = chip_style(scale, lytra_term_core::Rgb::default());
+    let style = chip_style(scale, lytra_ui_core::Rgb::default());
     2.0 * s(8.0) + icon_w + p.measure(text, style).ceil()
 }
 
@@ -438,7 +438,7 @@ fn chip(
     scale: f32,
     icon: Option<char>,
     text: &str,
-    color: lytra_term_core::Rgb,
+    color: lytra_ui_core::Rgb,
 ) -> f32 {
     let s = |v: f32| (v * scale).round();
     let Rect { x, y, h, .. } = rect;
@@ -485,7 +485,7 @@ mod tests {
         assert_eq!(keep_end("abc", 0), "");
     }
 
-    use lytra_term_core::{CursorShape, CursorView, GridSize, Rgb};
+    use lytra_ui_core::{CursorShape, CursorView, GridSize, Rgb};
 
     fn screen(rows: &[&str], cursor: (u16, u16), open_block_top: i32) -> ScreenSnapshot {
         let (fg, bg) = (Rgb::hex(0xffffff), Rgb::hex(0));
