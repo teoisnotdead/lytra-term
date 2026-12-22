@@ -42,6 +42,7 @@ use crate::history::History;
 use crate::input_box::{self, BoxView, View};
 use crate::keymap::{self, Action, EditorKey};
 use crate::layout::{Frame, Layout};
+use crate::leave::leave;
 use crate::menu::{Menu, MenuKind};
 use crate::panes::{Axis, Divider, Geometry, PaneId, Panes};
 use crate::search::{self, Search};
@@ -3304,8 +3305,8 @@ impl ApplicationHandler<AppEvent> for App {
     /// Frame pacing: many output bursts within one frame interval become a
     /// single redraw, and nothing at all is drawn while idle.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if self.exit_requested {
-            event_loop.exit();
+        if self.exit_requested || event_loop.exiting() {
+            leave(event_loop);
             return;
         }
         // The input box cursor blinks while the window has the focus, also
