@@ -1,7 +1,7 @@
 //! Commands run from the input box, shared by all tabs.
 //!
 //! At startup it is filled from the shell's own history file: PowerShell's
-//! (PSReadLine), which has no times, or Bash's; and then from Lytra Term's own file, which records when
+//! (PSReadLine), which has no times, Bash's or Zsh's; and then from Lytra Term's own file, which records when
 //! each command ran (`%APPDATA%\lytra-term\history.tsv`: `<unix seconds>\t<command>`
 //! per line). Lytra Term does not write PSReadLine's file: PSReadLine records each
 //! line Lytra Term sends to the prompt by itself.
@@ -10,7 +10,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use lytra_term_terminal::Syntax;
+use lytra_term_terminal::{ShellCommand, Syntax};
 
 /// Most commands remembered.
 const LIMIT: usize = 5000;
@@ -32,13 +32,20 @@ pub struct History {
 
 impl History {
     /// Reads the shell's history file and Lytra Term's own, if there are any.
-    pub fn load(syntax: Syntax) -> Self {
+    pub fn load(shell: Option<&ShellCommand>, syntax: Syntax) -> Self {
         let mut history = Self::default();
         match syntax {
             Syntax::PowerShell => {
                 let file = psreadline_file();
                 if let Some(text) = file.and_then(|path| std::fs::read_to_string(path).ok()) {
                     history.extend_from_psreadline(&text);
+                }
+            }
+            Syntax::Posix if shell.is_some_and(|shell| shell.display_name() == "Zsh") => {
+                let dir = std::env::var_os("ZDOTDIR").map(PathBuf::from).or_else(dirs::home_dir);
+                let file = dir.map(|dir| dir.join(".zsh_history"));
+                if let Some(bytes) = file.and_then(|path| std::fs::read(path).ok()) {
+                    history.extend_from_zsh(&bytes);
                 }
             }
             Syntax::Posix => {
@@ -158,6 +165,28 @@ impl History {
         }
     }
 
+    /// Zsh's format: one command per line, with EXTENDED_HISTORY as
+    /// `: 1766016000:0;ls` (time and duration). A line ending in a backslash
+    /// goes on in the next one; such commands are skipped.
+    fn extend_from_zsh(&mut self, bytes: &[u8]) {
+        let mut continued = false;
+        for line in unmetafy(bytes).lines() {
+            let ends_continued = line.ends_with('\\');
+            if !continued && !ends_continued {
+                let timed = line.strip_prefix(": ").and_then(|rest| {
+                    let (times, command) = rest.split_once(';')?;
+                    let (time, _duration) = times.split_once(':')?;
+                    Some((time.trim().parse().ok()?, command))
+                });
+                match timed {
+                    Some((time, command)) => self.add(command, Some(time)),
+                    None => self.add(line, None),
+                };
+            }
+            continued = ends_continued;
+        }
+    }
+
     fn extend_from_own(&mut self, text: &str) {
         for line in text.lines() {
             if let Some((time, command)) = line.split_once('\t') {
@@ -165,6 +194,20 @@ impl History {
             }
         }
     }
+}
+
+/// Zsh writes some bytes, among them many of the ones in accents and emoji,
+/// as 0x83 and the byte with bit 5 flipped.
+fn unmetafy(bytes: &[u8]) -> String {
+    let mut bytes = bytes.iter();
+    let mut out = Vec::with_capacity(bytes.len());
+    while let Some(&byte) = bytes.next() {
+        match byte {
+            0x83 => out.extend(bytes.next().map(|next| next ^ 32)),
+            _ => out.push(byte),
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn append(path: &std::path::Path, time: u64, command: &str) -> std::io::Result<()> {
@@ -238,6 +281,19 @@ mod tests {
         assert_eq!(
             entries,
             [("ls", None), ("git status", Some(1_766_016_000)), ("# a note", None)]
+        );
+    }
+
+    #[test]
+    fn reads_zsh_files() {
+        let mut h = History::default();
+        let text = b": 1766016000:0;git status\nls\nfor f in *; do\\\necho\\\ndone\necho \xc3\x83\xb1; pwd\n";
+        h.extend_from_zsh(text);
+        let entries: Vec<_> = h.entries.iter().map(|e| (e.command.as_str(), e.time)).collect();
+        // Zsh writes the second byte of "\u{d1}" (c3 91) as 83 b1.
+        assert_eq!(
+            entries,
+            [("git status", Some(1_766_016_000)), ("ls", None), ("echo \u{d1}; pwd", None)]
         );
     }
 

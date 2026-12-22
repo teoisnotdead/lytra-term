@@ -107,17 +107,17 @@ impl Session {
         cell: CellSize,
         observer: Arc<dyn SessionObserver>,
     ) -> Result<Self, SessionError> {
-        let shell = options
-            .shell
-            .clone()
-            .or_else(crate::default_shell)
-            .map(|cmd| tty::Shell::new(cmd.program, cmd.args));
+        let shell = options.shell.clone().or_else(crate::default_shell);
 
-        let env = HashMap::from([
+        let mut env = HashMap::from([
             ("TERM".to_owned(), "xterm-256color".to_owned()),
             ("COLORTERM".to_owned(), "truecolor".to_owned()),
             ("TERM_PROGRAM".to_owned(), "lytra-term".to_owned()),
         ]);
+        let shell = shell.map(|cmd| {
+            env.extend(cmd.env);
+            tty::Shell::new(cmd.program, cmd.args)
+        });
 
         let pty_options = tty::Options {
             shell,

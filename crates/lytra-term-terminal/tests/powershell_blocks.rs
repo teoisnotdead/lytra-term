@@ -22,11 +22,8 @@ impl SessionObserver for Ignore {
 #[test]
 #[ignore = "starts a real PowerShell"]
 fn failed_command_makes_a_failed_block() {
-    let shell = ShellCommand {
-        program: "powershell.exe".into(),
-        args: vec!["-NoLogo".into(), "-NoProfile".into()],
-    }
-    .with_integration();
+    let shell = ShellCommand::new("powershell.exe", vec!["-NoLogo".into(), "-NoProfile".into()])
+        .with_integration();
     let options =
         SpawnOptions { shell: Some(shell), working_directory: None, scrollback_lines: 100 };
     let session = Session::spawn(
@@ -74,11 +71,8 @@ fn failed_command_makes_a_failed_block() {
 #[test]
 #[ignore = "starts a real PowerShell"]
 fn after_cls_the_header_is_on_the_first_row() {
-    let shell = ShellCommand {
-        program: "powershell.exe".into(),
-        args: vec!["-NoLogo".into(), "-NoProfile".into()],
-    }
-    .with_integration();
+    let shell = ShellCommand::new("powershell.exe", vec!["-NoLogo".into(), "-NoProfile".into()])
+        .with_integration();
     let options =
         SpawnOptions { shell: Some(shell), working_directory: None, scrollback_lines: 100 };
     let grid = GridSize { cols: 80, rows: 24 };
@@ -111,11 +105,8 @@ fn after_cls_the_header_is_on_the_first_row() {
 #[test]
 #[ignore = "starts a real PowerShell"]
 fn a_header_wrapped_in_a_narrow_pane_is_one_block() {
-    let shell = ShellCommand {
-        program: "powershell.exe".into(),
-        args: vec!["-NoLogo".into(), "-NoProfile".into()],
-    }
-    .with_integration();
+    let shell = ShellCommand::new("powershell.exe", vec!["-NoLogo".into(), "-NoProfile".into()])
+        .with_integration();
     // The header is the working folder, longer than 12 characters here.
     let folder = env!("CARGO_MANIFEST_DIR");
     let options = SpawnOptions {
@@ -156,11 +147,8 @@ fn a_header_wrapped_in_a_narrow_pane_is_one_block() {
 #[test]
 #[ignore = "starts a real PowerShell"]
 fn a_header_that_wraps_after_a_resize_is_one_block() {
-    let shell = ShellCommand {
-        program: "powershell.exe".into(),
-        args: vec!["-NoLogo".into(), "-NoProfile".into()],
-    }
-    .with_integration();
+    let shell = ShellCommand::new("powershell.exe", vec!["-NoLogo".into(), "-NoProfile".into()])
+        .with_integration();
     let folder = env!("CARGO_MANIFEST_DIR");
     let options = SpawnOptions {
         shell: Some(shell),
@@ -220,11 +208,8 @@ fn a_header_that_wraps_after_a_resize_is_one_block() {
 #[test]
 #[ignore = "starts a real PowerShell"]
 fn after_a_full_screen_program_the_prompt_comes_back() {
-    let shell = ShellCommand {
-        program: "powershell.exe".into(),
-        args: vec!["-NoLogo".into(), "-NoProfile".into()],
-    }
-    .with_integration();
+    let shell = ShellCommand::new("powershell.exe", vec!["-NoLogo".into(), "-NoProfile".into()])
+        .with_integration();
     let options =
         SpawnOptions { shell: Some(shell), working_directory: None, scrollback_lines: 100 };
     let grid = GridSize { cols: 80, rows: 24 };

@@ -132,7 +132,7 @@ pub struct ShellConfig {
     pub args: Vec<String>,
     pub working_directory: Option<PathBuf>,
     /// Load Lytra Term's shell integration (command blocks, current folder in the
-    /// tab title). For PowerShell and Bash.
+    /// tab title). For PowerShell, Bash and Zsh.
     pub integration: bool,
 }
 

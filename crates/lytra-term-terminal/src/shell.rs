@@ -1,10 +1,12 @@
 use std::path::{Path, PathBuf};
 
-/// A program to run in a session, with its arguments.
+/// A program to run in a session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellCommand {
     pub program: String,
     pub args: Vec<String>,
+    /// Environment variables added to the ones it inherits.
+    pub env: Vec<(String, String)>,
 }
 
 /// How a shell reads a command line: what paths look like and how they are
@@ -19,6 +21,10 @@ pub enum Syntax {
 }
 
 impl ShellCommand {
+    pub fn new(program: impl Into<String>, args: Vec<String>) -> Self {
+        Self { program: program.into(), args, env: Vec::new() }
+    }
+
     pub fn syntax(&self) -> Syntax {
         match self.display_name().as_str() {
             "Bash" | "Zsh" | "Fish" | "sh" | "dash" | "ksh" => Syntax::Posix,
@@ -55,9 +61,9 @@ pub fn default_shell() -> Option<ShellCommand> {
     if cfg!(windows) {
         let program = find_in_path("pwsh.exe")
             .map_or_else(|| "powershell.exe".to_owned(), |p| p.to_string_lossy().into_owned());
-        Some(ShellCommand { program, args: vec!["-NoLogo".into()] })
+        Some(ShellCommand::new(program, vec!["-NoLogo".into()]))
     } else {
-        std::env::var("SHELL").ok().map(|program| ShellCommand { program, args: Vec::new() })
+        std::env::var("SHELL").ok().map(|program| ShellCommand::new(program, Vec::new()))
     }
 }
 
@@ -71,7 +77,7 @@ mod tests {
     use super::*;
 
     fn cmd(program: &str) -> ShellCommand {
-        ShellCommand { program: program.into(), args: Vec::new() }
+        ShellCommand::new(program, Vec::new())
     }
 
     #[test]

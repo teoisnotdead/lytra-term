@@ -421,6 +421,7 @@ impl App {
     ) -> Self {
         let font_size = zoom::load(config.font.size).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
         let syntax = syntax(&config);
+        let history = History::load(shell_command(&config).as_ref(), syntax);
         Self {
             config,
             config_error,
@@ -435,7 +436,7 @@ impl App {
             pacer: FramePacer { last_frame: Instant::now(), pending: false },
             clipboard: None,
             programs: Programs::new(syntax),
-            history: History::load(syntax),
+            history,
             sidebar: Sidebar::default(),
             sidebar_click: None,
             files_focused: None,
@@ -2670,7 +2671,7 @@ fn shell_command(config: &Config) -> Option<ShellCommand> {
     configured
         .program
         .clone()
-        .map(|program| ShellCommand { program, args: configured.args.clone() })
+        .map(|program| ShellCommand::new(program, configured.args.clone()))
         .or_else(lytra_term_terminal::default_shell)
 }
 

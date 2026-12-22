@@ -21,7 +21,7 @@ webview.
 - [x] Buscar en la terminal con `Ctrl+F`: en pantalla y en todo el historial, sin distinguir mayúsculas, con los resultados resaltados
 - [ ] IME
 - [x] Bash (también Git Bash en Windows) con lo mismo que PowerShell: bloques, caja de entrada, historial de `~/.bash_history`, autocompletado y coloreado. Se elige con `[shell] program`
-- [ ] Zsh, el shell de macOS, con lo mismo
+- [x] Zsh, el shell de macOS, con lo mismo; el historial, de `~/.zsh_history`. Tu `.zshrc` se carga igual que siempre (alias, plugins), pero el prompt es el de Lytra Term
 - [x] Explorador de archivos: los archivos y carpetas que ignora `.gitignore` se ven más apagados, como en VS Code
 - [x] La terminal se abre en tu carpeta de usuario (`~`), o en la de `[shell] working_directory`
 - [x] Una pestaña o un panel nuevo se abre en la carpeta de la terminal en la que estás (p. ej. desde `lytra-web` se abre en `lytra-web`)
@@ -41,6 +41,15 @@ webview.
 - [x] Coloreado de la línea: programa en verde, subcomando en azul
 - [x] Panel de historial (↑) estilo Warp: título, hace cuánto se ejecutó cada comando y guía de teclas; compartido entre pestañas e incluye el historial de PowerShell (PSReadLine). Las horas se guardan en `%APPDATA%\lytra-term\history.tsv`
 - [x] Autocompletado con Tab (programas, archivos y carpetas) y sugerencia en gris del historial (Tab o → la acepta)
+
+### Después (cuando no quede nada pendiente arriba)
+
+- [ ] Ajustes en una pestaña: el engranaje abre una página con las opciones (terminal, tema, fuente…) en vez del Bloc de notas; editar el archivo a mano sigue siendo posible
+- [ ] Dos temas incluidos más, y "crear otro tema" desde los ajustes: hace una copia del actual para que cada uno la cambie a su gusto
+- [ ] Fondo de la terminal transparente, con la opacidad en los ajustes
+- [ ] Decidir si la configuración pasa de TOML a JSON: hoy cuesta saber cómo añadir una opción
+- [ ] Documentación en HTML de la terminal, como la de cualquier programa
+- [ ] Instalación explicada para cada sistema (Windows, macOS, Linux), con un comando: `curl`, `brew`, `winget`… Antes hay que publicar versiones descargables, también para macOS y Linux
 
 ## Uso
 

@@ -15,6 +15,7 @@ use crate::ShellCommand;
 
 const POWERSHELL_SCRIPT: &str = include_str!("integration/lytra-term.ps1");
 const BASH_SCRIPT: &str = include_str!("integration/lytra-term.bash");
+const ZSH_SCRIPT: &str = include_str!("integration/lytra-term.zsh");
 
 /// URI prefix of a block header tag.
 pub(crate) const BLOCK_URI_PREFIX: &str = "lytra-term:block?";
@@ -51,7 +52,9 @@ impl ShellCommand {
         match self.display_name().as_str() {
             "PowerShell" => true,
             // Not when it was asked to run something or to skip its files.
-            "Bash" => self.args.iter().all(|arg| is_interactive_flag(arg) || is_login_flag(arg)),
+            "Bash" | "Zsh" => {
+                self.args.iter().all(|arg| is_interactive_flag(arg) || is_login_flag(arg))
+            }
             _ => false,
         }
     }
@@ -64,21 +67,46 @@ impl ShellCommand {
         if !self.supports_integration() {
             return self;
         }
-        if self.display_name() == "Bash" {
-            // Like the terminals people know: Git Bash and the Mac's start
-            // login shells, the ones on Linux do not.
-            let login = cfg!(any(windows, target_os = "macos"))
-                || self.args.iter().any(|arg| is_login_flag(arg));
-            match write_bash_script(login) {
-                Ok(path) => self.args = vec!["--rcfile".into(), path, "-i".into()],
-                Err(err) => log::error!("no shell integration: could not write its script: {err}"),
+        // Like the terminals people know: Git Bash and the Mac's start login
+        // shells, the ones on Linux do not.
+        let login = cfg!(any(windows, target_os = "macos"))
+            || self.args.iter().any(|arg| is_login_flag(arg));
+        let added = match self.display_name().as_str() {
+            "Bash" => self.integrate_bash(login),
+            "Zsh" => self.integrate_zsh(login),
+            _ => {
+                self.args.push("-NoExit".into());
+                self.args.push("-EncodedCommand".into());
+                self.args.push(powershell_encoded_command(POWERSHELL_SCRIPT));
+                Ok(())
             }
-        } else {
-            self.args.push("-NoExit".into());
-            self.args.push("-EncodedCommand".into());
-            self.args.push(powershell_encoded_command(POWERSHELL_SCRIPT));
+        };
+        if let Err(err) = added {
+            log::error!("no shell integration: could not write its script: {err}");
         }
         self
+    }
+
+    fn integrate_bash(&mut self, login: bool) -> io::Result<()> {
+        let path = write_bash_script(login)?;
+        self.args = vec!["--rcfile".into(), path, "-i".into()];
+        Ok(())
+    }
+
+    /// Zsh has no `--rcfile`: it reads its files from `$ZDOTDIR`.
+    fn integrate_zsh(&mut self, login: bool) -> io::Result<()> {
+        let dir = write_zsh_files()?;
+        self.args = vec![if login { "-il" } else { "-i" }.into()];
+        // The script gives the user's own back.
+        if let Ok(theirs) = std::env::var("ZDOTDIR") {
+            self.env.push(("LYTRA_TERM_ZDOTDIR".into(), theirs));
+        }
+        self.env.push(("ZDOTDIR".into(), dir));
+        if cfg!(windows) {
+            // Else MSYS2's /etc/profile leaves the tab's folder for the home.
+            self.env.push(("CHERE_INVOKING".into(), "1".into()));
+        }
+        Ok(())
     }
 }
 
@@ -92,13 +120,29 @@ fn is_login_flag(arg: &str) -> bool {
 
 /// Bash only takes the script as a file. Returns its path as Bash reads it.
 fn write_bash_script(login: bool) -> io::Result<String> {
-    let dir = dirs::cache_dir()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no cache folder"))?
-        .join("lytra-term");
+    let dir = scripts_dir()?;
     let name = if login { "login.bash" } else { "interactive.bash" };
     let path = dir.join(name);
     write_if_changed(&path, &bash_script(login))?;
     Ok(shell_path(path))
+}
+
+/// Writes the folder that takes the place of the user's `ZDOTDIR`. Returns
+/// its path as Zsh reads it.
+fn write_zsh_files() -> io::Result<String> {
+    let dir = scripts_dir()?.join("zsh");
+    write_if_changed(&dir.join("lytra-term.zsh"), &ZSH_SCRIPT.replace("\r\n", "\n"))?;
+    for step in ["zshenv", "zprofile", "zshrc"] {
+        let text = format!("__lytra_term_step={step}\n. \"$ZDOTDIR/lytra-term.zsh\"\n");
+        write_if_changed(&dir.join(format!(".{step}")), &text)?;
+    }
+    Ok(shell_path(dir))
+}
+
+fn scripts_dir() -> io::Result<PathBuf> {
+    dirs::cache_dir()
+        .map(|dir| dir.join("lytra-term"))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no cache folder"))
 }
 
 fn shell_path(path: PathBuf) -> String {
@@ -231,15 +275,18 @@ mod tests {
 
     #[test]
     fn each_shell_gets_its_script() {
-        let pwsh = ShellCommand { program: "pwsh.exe".into(), args: vec!["-NoLogo".into()] };
+        let shell = |program: &str, args: &[&str]| {
+            ShellCommand::new(program, args.iter().map(|arg| (*arg).to_owned()).collect())
+        };
+        let pwsh = shell("pwsh.exe", &["-NoLogo"]);
         let args = pwsh.with_integration().args;
         assert_eq!(&args[..3], ["-NoLogo", "-NoExit", "-EncodedCommand"]);
-        let shell = |program: &str, args: &[&str]| ShellCommand {
-            program: program.into(),
-            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
-        };
         assert!(shell("/bin/bash", &["--login", "-i"]).supports_integration());
         assert!(!shell("/bin/bash", &["-c", "top"]).supports_integration());
+        assert!(!shell("/bin/zsh", &["-f"]).supports_integration());
+        let zsh = shell("/bin/zsh", &["-l"]).with_integration();
+        assert_eq!(zsh.args, ["-il"]);
+        assert!(zsh.env.iter().any(|(name, _)| name == "ZDOTDIR"));
         assert!(shell("/usr/bin/fish", &[]).with_integration().args.is_empty());
         assert!(bash_script(true).starts_with("__lytra_term_login=1\n"));
         assert!(!bash_script(false).contains('\r'), "Bash would not read it");
