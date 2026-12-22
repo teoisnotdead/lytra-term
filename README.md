@@ -44,6 +44,8 @@ webview.
 - [x] Coloreado de la línea: programa en verde, subcomando en azul
 - [x] Panel de historial (↑) estilo Warp: título, hace cuánto se ejecutó cada comando y guía de teclas; compartido entre pestañas e incluye el historial de PowerShell (PSReadLine). Las horas se guardan en `%APPDATA%\lytra-term\history.tsv`
 - [x] Autocompletado con Tab (programas, archivos y carpetas) y sugerencia en gris del historial (Tab o → la acepta)
+- [ ] Caja de entrada: que un emoji compuesto (👨‍👩‍👧, 👍🏽, 🇨🇱) sea un solo carácter al moverse y borrar, como ya lo es en el editor de archivos
+- [ ] Emojis compuestos: que se dibujen como uno solo, y no como varias caras
 
 ### Después (cuando no quede nada pendiente arriba)
 
