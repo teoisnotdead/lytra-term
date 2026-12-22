@@ -14,6 +14,8 @@ use lytra_term_render::{FontKind, Painter, TextStyle};
 use crate::editor::Editor;
 use crate::find_files::{self, Batch, FoundFile, MAX_LINES, Options};
 use crate::icons;
+use crate::ime::Caret;
+use crate::text_field;
 use crate::tooltip::Tip;
 
 /// Sizes in logical pixels.
@@ -293,6 +295,7 @@ impl FileSearch {
         }
     }
 
+    /// Returns the cursor of the box.
     pub fn paint(
         &self,
         p: &mut Painter<'_>,
@@ -301,7 +304,7 @@ impl FileSearch {
         scale: f32,
         root: Option<&Path>,
         cursor_visible: bool,
-    ) {
+    ) -> Caret<'_> {
         let s = |v: f32| (v * scale).round();
         let ui = |color| TextStyle { font: FontKind::Ui, size: s(FONT_SIZE), color };
         let text_h = p.line_height(ui(theme.foreground));
@@ -309,11 +312,11 @@ impl FileSearch {
 
         let label_y = area.y + ((s(LABEL_HEIGHT) - text_h) / 2.0).round();
         p.text(area.x + s(PAD), label_y, "Search", ui(theme.muted));
-        self.paint_box(p, theme, query_box(area, scale), scale, cursor_visible);
+        let caret = self.paint_box(p, theme, query_box(area, scale), scale, cursor_visible);
 
         if self.state == State::Idle {
             paint_welcome(p, theme, area, scale, root);
-            return;
+            return caret;
         }
         let invalid = self.state == State::Invalid;
         let small = TextStyle { size: s(11.5), ..ui(theme.muted) };
@@ -399,6 +402,7 @@ impl FileSearch {
             }
             y += row_h;
         }
+        caret
     }
 
     fn paint_box(
@@ -408,7 +412,7 @@ impl FileSearch {
         rect: Rect,
         scale: f32,
         cursor_visible: bool,
-    ) {
+    ) -> Caret<'_> {
         let s = |v: f32| (v * scale).round();
         let line = s(1.0).max(1.0);
         let edge = if self.focused { theme.accent } else { theme.border };
@@ -446,16 +450,21 @@ impl FileSearch {
             let at = spot.centered(p.measure(label, style), p.line_height(style));
             p.text(at.x.round(), at.y.round(), label, style);
         }
-        // A text that does not fit shows the part around the cursor.
-        let advance = p.measure("0", mono(theme.foreground)).max(1.0);
-        let fit = (room / advance) as usize;
-        let before = self.query.before_cursor().chars().count();
-        let skip = before.saturating_sub(fit.saturating_sub(1));
-        let shown: String = self.query.text().chars().skip(skip).take(fit).collect();
-        p.text(left, y, &shown, mono(theme.foreground));
+        let style = mono(theme.foreground);
+        let x = text_field::paint(p, &self.query, [left, y], room, style);
         if self.focused && cursor_visible {
-            let x = left + (before - skip) as f32 * advance;
             p.rect(x.round(), y, s(2.0).max(2.0), text_h, theme.accent);
+        }
+        Caret {
+            x,
+            y,
+            h: text_h,
+            left,
+            right: left + room,
+            style,
+            background: theme.surface,
+            column: None,
+            after: Some(self.query.after_cursor()),
         }
     }
 }

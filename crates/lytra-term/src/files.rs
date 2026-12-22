@@ -14,6 +14,7 @@ use lytra_term_render::{FontKind, Painter, TextStyle};
 
 use crate::buffer::{self, Buffer, Motion, Pos};
 use crate::chrome;
+use crate::ime::Caret;
 use crate::markdown::{self, Markdown, Painted};
 use crate::tooltip::Tip;
 
@@ -41,6 +42,8 @@ const GUTTER_PAD: f32 = 12.0;
 const TEXT_PAD: f32 = 16.0;
 const TOP_PAD: f32 = 6.0;
 const TITLE_FONT_SIZE: f32 = 12.5;
+/// Opacity of the band behind the cursor's line.
+const CURSOR_LINE: f32 = 0.45;
 /// Columns kept visible right of the cursor when scrolling sideways.
 const SIDE_MARGIN_COLS: usize = 4;
 
@@ -680,7 +683,7 @@ impl Files {
 
     /// Draws the panel in `area`, laid out as `layout`, its text in `mono`.
     /// `focused`: the keyboard is here, so the cursor shows (`cursor_on`
-    /// is its blink).
+    /// is its blink). Returns the cursor of the text, when it is in view.
     #[allow(clippy::too_many_arguments)]
     pub fn paint(
         &self,
@@ -692,9 +695,9 @@ impl Files {
         focused: bool,
         cursor_on: bool,
         hover: Option<Hit>,
-    ) {
+    ) -> Option<Caret<'_>> {
         self.paint_header(p, theme, layout, scale, hover);
-        self.paint_body(p, theme, layout, scale, mono, focused && cursor_on);
+        self.paint_body(p, theme, layout, scale, mono, focused && cursor_on)
     }
 
     /// What the button under the pointer does, or where the file of the tab
@@ -725,10 +728,10 @@ impl Files {
         scale: f32,
         mono: TextStyle,
         show_cursor: bool,
-    ) {
+    ) -> Option<Caret<'_>> {
         let s = |v: f32| (v * scale).round();
 
-        let Some(doc) = self.active() else { return };
+        let doc = self.active()?;
         if let Some(rendered) = &doc.rendered {
             let area = layout.body;
             let max = {
@@ -740,7 +743,7 @@ impl Files {
             let title = Some((folder.as_str(), doc.name.as_str()));
             let painted = markdown::paint(p, theme, &rendered.md, area, scroll, scale, title);
             *rendered.painted.borrow_mut() = painted;
-            return;
+            return None;
         }
         let buffer = match &doc.content {
             Content::Text(buffer) => buffer,
@@ -755,7 +758,7 @@ impl Files {
                     style,
                     layout.body.w - 2.0 * s(TEXT_PAD),
                 );
-                return;
+                return None;
             }
         };
 
@@ -779,7 +782,7 @@ impl Files {
 
             if is_cursor_line && selection.is_none() {
                 let band = Rect::new(layout.body.x, y, layout.body.w, line_h);
-                p.rounded_rect(band, 0.0, theme.surface, 0.45);
+                p.rounded_rect(band, 0.0, theme.surface, CURSOR_LINE);
             }
             if let Some((start, end)) = selection
                 && (start.line..=end.line).contains(&i)
@@ -808,13 +811,28 @@ impl Files {
         // The cursor: a bar, like the input box's.
         let row = cursor.line.wrapping_sub(doc.scroll);
         let column = buffer.column(cursor);
-        if show_cursor && row < layout.visible_lines && column >= doc.hscroll {
-            let x = layout.text_x + (column - doc.hscroll) as f32 * char_w;
-            if x < text_right {
-                let y = layout.body_top + row as f32 * line_h;
-                p.rect(x.round(), y, s(2.0).max(1.0), line_h, theme.accent);
-            }
+        if row >= layout.visible_lines || column < doc.hscroll {
+            return None;
         }
+        let x = layout.text_x + (column - doc.hscroll) as f32 * char_w;
+        if x >= text_right {
+            return None;
+        }
+        let y = layout.body_top + row as f32 * line_h;
+        if show_cursor {
+            p.rect(x.round(), y, s(2.0).max(1.0), line_h, theme.accent);
+        }
+        Some(Caret {
+            x,
+            y,
+            h: line_h,
+            left: layout.text_x,
+            right: text_right,
+            style: mono,
+            background: theme.background.mix(theme.surface, CURSOR_LINE),
+            column: Some(char_w),
+            after: Some(&lines[cursor.line][cursor.col..]),
+        })
     }
 
     fn paint_header(

@@ -8,6 +8,8 @@ use lytra_term_terminal::{TextMatch, TextPoint};
 
 use crate::chrome::{self, ICON_CLOSE, Icon};
 use crate::editor::Editor;
+use crate::ime::Caret;
+use crate::text_field;
 use crate::tooltip::Tip;
 
 const ICON_UP: Icon = Icon { glyph: '\u{E70E}', fallback: '↑' };
@@ -158,15 +160,16 @@ impl Bar {
         })
     }
 
-    pub fn paint(
+    /// Returns the cursor of its text.
+    pub fn paint<'a>(
         &self,
         p: &mut Painter<'_>,
         theme: &Theme,
         scale: f32,
-        search: &Search,
+        search: &'a Search,
         cursor_visible: bool,
         hover: Option<Hit>,
-    ) {
+    ) -> Caret<'a> {
         let s = |v: f32| (v * scale).round();
         let r = self.rect;
         let line = s(1.0).max(1.0);
@@ -203,21 +206,25 @@ impl Bar {
             right -= s(10.0);
         }
 
-        // A text that does not fit shows the part around the cursor.
         let room = (right - left).max(0.0);
-        let advance = p.measure("0", mono(theme.foreground)).max(1.0);
-        let fit = (room / advance) as usize;
-        let before = search.query.before_cursor().chars().count();
-        let skip = before.saturating_sub(fit.saturating_sub(1));
+        let style = mono(theme.foreground);
         if search.query.text().is_empty() {
             p.text_clipped(left, y, "Find", mono(theme.muted), room);
-        } else {
-            let shown: String = search.query.text().chars().skip(skip).take(fit).collect();
-            p.text(left, y, &shown, mono(theme.foreground));
         }
+        let x = text_field::paint(p, &search.query, [left, y], room, style);
         if cursor_visible {
-            let x = left + (before - skip) as f32 * advance;
             p.rect(x.round(), y, s(2.0).max(2.0), text_h, theme.accent);
+        }
+        Caret {
+            x,
+            y,
+            h: text_h,
+            left,
+            right: left + room,
+            style,
+            background: theme.surface,
+            column: None,
+            after: Some(search.query.after_cursor()),
         }
     }
 }

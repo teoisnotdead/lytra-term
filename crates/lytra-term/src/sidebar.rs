@@ -18,6 +18,7 @@ use lytra_term_render::{FontKind, Painter, TextStyle};
 use crate::chrome::{self, ICON_CLOSE};
 use crate::file_search::FileSearch;
 use crate::icons;
+use crate::ime::Caret;
 use crate::keymap::{self, Action};
 use crate::tooltip::Tip;
 
@@ -270,6 +271,7 @@ impl Sidebar {
         changed
     }
 
+    /// Returns the cursor of the search box, when it shows.
     pub fn paint(
         &self,
         p: &mut Painter<'_>,
@@ -277,14 +279,17 @@ impl Sidebar {
         area: Rect,
         scale: f32,
         cursor_visible: bool,
-    ) {
+    ) -> Option<Caret<'_>> {
         p.rect(area.x + area.w - 1.0, area.y, 1.0, area.h, theme.border);
         self.paint_buttons(p, theme, area, scale);
         let body = Self::body(area, scale);
         match self.view {
-            View::Files => self.paint_tree(p, theme, body, scale),
+            View::Files => {
+                self.paint_tree(p, theme, body, scale);
+                None
+            }
             View::Search => {
-                self.search.paint(p, theme, body, scale, self.root(), cursor_visible);
+                Some(self.search.paint(p, theme, body, scale, self.root(), cursor_visible))
             }
         }
     }

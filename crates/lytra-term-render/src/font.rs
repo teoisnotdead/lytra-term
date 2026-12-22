@@ -42,14 +42,20 @@ const ICON_STEMS: &[&str] = &["segoeicons", "segmdl2"];
 
 /// Font files (by normalized stem) used for characters the main font lacks.
 /// They are only parsed the first time they are needed.
-const FALLBACK_STEMS: &[&str] = &[
-    "seguisym",
-    "segoeui",
+const FALLBACK_STEMS: &[&str] =
+    &["seguisym", "segoeui", "applesymbols", "dejavusans", "notosanssymbols2regular"];
+
+/// Fonts for Chinese, Japanese and Korean, tried after the others. They take
+/// up to 20 MB of memory each, so only a character of those scripts loads
+/// them: Japanese, then Korean, then Chinese.
+const CJK_STEMS: &[&str] = &[
     "msgothic",
-    "applesymbols",
-    "dejavusans",
-    "notosanssymbols2regular",
+    "malgun",
+    "msyh",
+    "hiraginosansgb",
+    "applesdgothicneo",
     "notosanscjkregular",
+    "notosanscjk",
 ];
 
 /// File stems for families whose files are not named after the family.
@@ -168,6 +174,8 @@ pub(crate) struct FontSystem {
     ui_italic: Option<Font>,
     icon: Option<Font>,
     fallbacks: Vec<LazyFont>,
+    /// Where the fonts of [`CJK_STEMS`] start in `fallbacks`.
+    first_cjk: usize,
     mono_px: f32,
     metrics: CellMetrics,
 }
@@ -197,14 +205,26 @@ impl FontSystem {
         let icon =
             ICON_STEMS.iter().filter_map(|stem| index.find_stem(stem)).find_map(|p| load_font(&p));
 
-        let fallbacks = FALLBACK_STEMS
-            .iter()
-            .filter_map(|stem| index.find_stem(stem))
-            .map(LazyFont::Pending)
-            .collect();
+        let find = |stems: &[&str]| -> Vec<LazyFont> {
+            stems.iter().filter_map(|stem| index.find_stem(stem)).map(LazyFont::Pending).collect()
+        };
+        let mut fallbacks = find(FALLBACK_STEMS);
+        let first_cjk = fallbacks.len();
+        fallbacks.extend(find(CJK_STEMS));
 
         let metrics = cell_metrics(&mono, px);
-        Ok(Self { mono, mono_bold, ui, ui_bold, ui_italic, icon, fallbacks, mono_px: px, metrics })
+        Ok(Self {
+            mono,
+            mono_bold,
+            ui,
+            ui_bold,
+            ui_italic,
+            icon,
+            fallbacks,
+            first_cjk,
+            mono_px: px,
+            metrics,
+        })
     }
 
     pub(crate) fn metrics(&self) -> CellMetrics {
@@ -283,13 +303,25 @@ impl FontSystem {
     /// Index of the first fallback font that has `ch`, loading fallbacks
     /// lazily as they are tried.
     fn fallback_index(&mut self, ch: char) -> Option<usize> {
-        self.fallbacks.iter_mut().position(|slot| {
+        let tried = if is_cjk(ch) { self.fallbacks.len() } else { self.first_cjk };
+        self.fallbacks[..tried].iter_mut().position(|slot| {
             if let LazyFont::Pending(path) = slot {
                 *slot = load_font(path).map_or(LazyFont::Failed, |f| LazyFont::Loaded(Box::new(f)));
             }
             matches!(slot, LazyFont::Loaded(font) if font.has_glyph(ch))
         })
     }
+}
+
+/// Chinese, Japanese and Korean: letters, their punctuation and the wide and
+/// narrow forms.
+fn is_cjk(ch: char) -> bool {
+    matches!(u32::from(ch),
+        0x1100..=0x11ff // Hangul letters
+        | 0x2e80..=0xa4cf // radicals, punctuation, kana, bopomofo, Han
+        | 0xa960..=0xa97f | 0xac00..=0xd7ff // Hangul
+        | 0xf900..=0xfaff | 0xfe30..=0xfe4f | 0xff00..=0xffef
+        | 0x20000..=0x3ffff)
 }
 
 fn cell_metrics(font: &Font, px: f32) -> CellMetrics {
@@ -485,6 +517,12 @@ mod tests {
         assert!(regular.has_glyph('ñ') && regular.has_glyph('─'));
         assert!(bold.is_some());
         assert!(load_bundled("Cascadia Mono").is_none());
+    }
+
+    #[test]
+    fn only_chinese_japanese_and_korean_try_their_fonts() {
+        assert!("にカ漢汉한ㄱ。Ａ".chars().all(is_cjk));
+        assert!(!"añ→✓─●★😀".chars().any(is_cjk));
     }
 
     #[test]

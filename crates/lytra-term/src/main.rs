@@ -17,6 +17,7 @@ mod handoff;
 mod highlight;
 mod history;
 mod icons;
+mod ime;
 mod input_box;
 mod keymap;
 mod launch;
@@ -28,6 +29,7 @@ mod search;
 mod settings;
 mod sidebar;
 mod tabs;
+mod text_field;
 mod tooltip;
 mod zoom;
 

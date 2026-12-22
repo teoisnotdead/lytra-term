@@ -18,6 +18,7 @@ use lytra_term_render::{FontKind, Painter, TextStyle};
 
 use crate::editor::Editor;
 use crate::highlight::Kind;
+use crate::ime::Caret;
 use crate::menu::Menu;
 
 /// Extra grid rows hidden under the box (the prompt's header and input line).
@@ -191,7 +192,8 @@ pub struct BoxView<'a> {
 
 const ICON_FOLDER: char = '\u{E8B7}';
 
-pub fn paint(p: &mut Painter<'_>, theme: &Theme, b: &BoxView<'_>) {
+/// Returns the cursor of the command line, when the box takes one.
+pub fn paint<'a>(p: &mut Painter<'_>, theme: &Theme, b: &BoxView<'a>) -> Option<Caret<'a>> {
     let s = |v: f32| (v * b.scale).round();
     let r = b.rect;
     p.rect(r.x, r.y, r.w, r.h, theme.background);
@@ -201,7 +203,7 @@ pub fn paint(p: &mut Painter<'_>, theme: &Theme, b: &BoxView<'_>) {
     let chip_h = s(24.0);
     let chip_y = r.y + if b.strip { ((r.h - chip_h) / 2.0).round() } else { s(12.0) };
     if b.strip && r.h < chip_h {
-        return;
+        return None;
     }
     if let Some(message) = b.loading {
         let style = TextStyle {
@@ -215,7 +217,7 @@ pub fn paint(p: &mut Painter<'_>, theme: &Theme, b: &BoxView<'_>) {
             let y = chip_y + chip_h + s(10.0);
             p.rect(b.text_x.round(), y, s(2.0).max(2.0), b.cell_height, theme.accent);
         }
-        return;
+        return None;
     }
     let mut x = b.text_x;
     if let Some(prompt) = b.view.prompt.as_ref().or(b.view.last_prompt.as_ref()) {
@@ -236,7 +238,7 @@ pub fn paint(p: &mut Painter<'_>, theme: &Theme, b: &BoxView<'_>) {
     }
 
     if b.strip {
-        return;
+        return None;
     }
 
     // The command line.
@@ -249,7 +251,7 @@ pub fn paint(p: &mut Painter<'_>, theme: &Theme, b: &BoxView<'_>) {
         let style = TextStyle { font: FontKind::Ui, size: s(12.5), color: theme.muted };
         let hint_y = y + ((b.cell_height - p.line_height(style)) / 2.0).round();
         p.text(b.text_x, hint_y, "Running… keys go to the program", style);
-        return;
+        return None;
     }
     // Colored like Warp: program green, subcommand blue (see `highlight`).
     let text = b.editor.text();
@@ -275,6 +277,18 @@ pub fn paint(p: &mut Painter<'_>, theme: &Theme, b: &BoxView<'_>) {
     if let Some(menu) = b.menu {
         paint_menu(p, theme, b, menu, mono(theme.foreground));
     }
+    Some(Caret {
+        x: cursor_x,
+        y,
+        h: b.cell_height,
+        left: b.text_x,
+        // Same margin on the right as the text has on the left.
+        right: r.x + r.w - (b.text_x - r.x),
+        style: mono(theme.foreground),
+        background: theme.background,
+        column: None,
+        after: Some(b.editor.after_cursor()),
+    })
 }
 
 const ICON_FILE: char = '\u{E8A5}';

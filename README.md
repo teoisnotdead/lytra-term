@@ -19,7 +19,7 @@ webview.
 - [x] Clics, arrastre y rueda del ratón para los programas que los piden (Claude Code, lazygit, vim); con `Shift` se selecciona texto como siempre
 - [x] Avisos: cuando Claude Code termina o pide algo (o un programa hace sonar la campana) y no lo estás mirando, su pestaña muestra un punto y el icono de la barra de tareas parpadea
 - [x] Buscar en la terminal con `Ctrl+F`: en pantalla y en todo el historial, sin distinguir mayúsculas, con los resultados resaltados
-- [ ] IME
+- [x] Métodos de entrada (IME): chino, japonés, coreano, y el panel de emojis de Windows (`Win+.`). Lo que compones se ve subrayado en el cursor, en la terminal, la caja de entrada, las búsquedas y el editor
 - [x] Bash (también Git Bash en Windows) con lo mismo que PowerShell: bloques, caja de entrada, historial de `~/.bash_history`, autocompletado y coloreado. Se elige con `[shell] program`
 - [x] Zsh, el shell de macOS, con lo mismo; el historial, de `~/.zsh_history`. Tu `.zshrc` se carga igual que siempre (alias, plugins), pero el prompt es el de Lytra Term
 - [x] Explorador de archivos: los archivos y carpetas que ignora `.gitignore` se ven más apagados, como en VS Code

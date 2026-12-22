@@ -10,12 +10,13 @@ use lytra_term_config::{Config, RendererBackend, Theme};
 use lytra_term_core::{CellSize, CellStyle, PixelSize, Rect, ScreenSnapshot, SessionId};
 use lytra_term_render::{BackendKind, FontKind, FontOptions, Painter, Renderer, TextStyle};
 use lytra_term_terminal::{
-    GridPoint, Key as TermKey, Link, MouseEvent, NamedKey as TermNamedKey, Session, SessionEvent,
-    SessionObserver, ShellCommand, SpawnOptions, Syntax, encode_key, encode_mouse, encode_paste,
+    GridPoint, Key as TermKey, Link, Modifiers, MouseEvent, NamedKey as TermNamedKey, Session,
+    SessionEvent, SessionObserver, ShellCommand, SpawnOptions, Syntax, encode_key, encode_mouse,
+    encode_paste,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::ModifiersState;
 use winit::window::{CursorIcon, ResizeDirection, UserAttentionType, Window, WindowId};
@@ -34,6 +35,7 @@ use crate::find_files::Batch;
 use crate::handoff;
 use crate::highlight::{self, Kind, Programs};
 use crate::history::History;
+use crate::ime::{Caret, Preedit};
 use crate::input_box::{self, BoxView, View};
 use crate::keymap::{self, Action, EditorKey};
 use crate::layout::{Frame, Layout};
@@ -401,6 +403,13 @@ pub struct App {
     saw_prompt: bool,
     /// Blinking of the input box cursor.
     blink: Blink,
+    /// Text being composed with an input method, not typed yet.
+    preedit: Option<Preedit>,
+    /// Where the system was last told the text goes, for the window of the
+    /// input method.
+    ime_area: Option<Rect>,
+    /// Input methods are on: there is somewhere to type.
+    ime_allowed: bool,
     /// Whether the last frame drew the input box cursor.
     cursor_shown: bool,
     /// Whether the last frame had a tooltip.
@@ -445,6 +454,9 @@ impl App {
             exit_requested: false,
             saw_prompt: false,
             blink: Blink::new(Instant::now()),
+            preedit: None,
+            ime_area: None,
+            ime_allowed: false,
             cursor_shown: true,
             tip_shown: false,
             focused: true,
@@ -1091,6 +1103,11 @@ impl App {
             && self.focused_pane().and_then(|p| p.search.as_ref()).is_some_and(|s| s.focused)
     }
 
+    /// The file panel that has the keyboard, if it is in view.
+    fn typing_panel(&self) -> Option<Panel> {
+        self.files_focused.filter(|&panel| self.panel_layout(panel).is_some())
+    }
+
     /// What of a pane's search bar is at `(x, y)`.
     fn search_at(&self, x: f32, y: f32) -> Option<(PaneId, search::Hit)> {
         let scale = self.ui.as_ref()?.window.scale_factor() as f32;
@@ -1261,6 +1278,7 @@ impl App {
         // The text may have moved under a still pointer.
         self.update_link_hover();
         let searching = self.search_focused();
+        let typing_panel = self.typing_panel();
         let now = Instant::now();
         self.tip_shown = self.mouse.rest.shows(now);
         // Not when its button moved away from under the pointer.
@@ -1319,6 +1337,7 @@ impl App {
         let search_hover = self.mouse.search_hover;
         let programs = &mut self.programs;
         let history = &self.history;
+        let preedit = self.preedit.as_ref();
         let mut panes = Vec::new();
         let mut dividers = Vec::new();
         if let Some(tab) = self.tabs.active() {
@@ -1327,7 +1346,8 @@ impl App {
                 let is_focused = id == focused;
                 let spans = highlight::spans(pane.editor.text(), |name| programs.exists(name));
                 // Gray rest of the latest matching command, after the cursor.
-                let suggestion = (is_focused && pane.menu.is_none() && pane.editor.at_end())
+                let suggests = is_focused && pane.menu.is_none() && preedit.is_none();
+                let suggestion = (suggests && pane.editor.at_end())
                     .then(|| {
                         let typed = pane.editor.text();
                         history.suggest(typed).map(|full| full[typed.len()..].to_owned())
@@ -1403,16 +1423,20 @@ impl App {
         let dialog = self.dialog.as_ref();
         let size = ui.renderer.size();
         let window_area = Rect::new(0.0, 0.0, size.width as f32, size.height as f32);
+        let mut ime_area = None;
         ui.renderer.render(theme.background, |p: &mut Painter<'_>| {
             chrome.paint(p, theme, &views, state);
+            // The cursor of whatever has the keyboard.
+            let mut caret = None;
             if let Some(area) = sidebar_area {
-                sidebar.paint(p, theme, area, scale, cursor_visible);
+                let search = sidebar.paint(p, theme, area, scale, cursor_visible);
+                caret = search.filter(|_| typing_panel.is_none() && sidebar.typing());
             }
             for (panel, files, area, layout) in &panels {
                 // The line between the panes and the panel.
                 p.rect(area.x - ui_gap, area.y, ui_gap, area.h, theme.border);
                 let hover = files_hover.filter(|(on, _)| on == panel).map(|(_, hit)| hit);
-                files.paint(
+                let text = files.paint(
                     p,
                     theme,
                     layout,
@@ -1422,6 +1446,9 @@ impl App {
                     cursor_visible,
                     hover,
                 );
+                if typing_panel == Some(*panel) {
+                    caret = text;
+                }
             }
             for frame in &panes {
                 if frame.focused {
@@ -1430,10 +1457,19 @@ impl App {
                         p.rect(r.x, r.y, r.w, r.h, theme.border);
                     }
                 }
-                paint_pane(p, theme, frame, scale);
+                let text = paint_pane(p, theme, frame, scale, mono);
+                if frame.focused && typing_panel.is_none() && !sidebar.typing() {
+                    caret = text;
+                }
                 if dim && !frame.focused {
                     p.rounded_rect(frame.pane.layout.pane, 0.0, theme.background, UNFOCUSED_DIM);
                 }
+            }
+            if let Some(caret) = caret {
+                ime_area = Some(match preedit {
+                    Some(preedit) => caret.paint(p, theme, preedit, scale),
+                    None => caret.area(),
+                });
             }
             if let Some(error) = config_error {
                 chrome::paint_notice(p, theme, content, scale, "Settings not applied", error);
@@ -1448,6 +1484,22 @@ impl App {
             }
         });
         log::debug!("frame in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
+        // A question takes keys, not text.
+        let allowed = self.dialog.is_none();
+        if allowed != self.ime_allowed {
+            self.ime_allowed = allowed;
+            self.ime_area = None;
+            ui.window.set_ime_allowed(allowed);
+        }
+        if let Some(area) = ime_area
+            && allowed
+            && self.focused
+            && self.ime_area != ime_area
+        {
+            self.ime_area = ime_area;
+            let position = PhysicalPosition::new(area.x, area.y);
+            ui.window.set_ime_cursor_area(position, PhysicalSize::new(area.w, area.h));
+        }
         // After the frame: the views now say where each shell is.
         if self.sync_after_frame() {
             self.request_redraw();
@@ -2105,6 +2157,66 @@ impl App {
         }
     }
 
+    fn on_ime(&mut self, event: Ime) {
+        log::debug!("input method: {event:?}");
+        match event {
+            // It may be another one, that does not know where the text goes.
+            Ime::Enabled => self.ime_area = None,
+            Ime::Preedit(text, cursor) => {
+                self.preedit = Preedit::new(text, cursor).filter(|_| self.dialog.is_none());
+                // The cursor must be in view to compose at it.
+                if self.preedit.is_some()
+                    && self.typing_panel().is_none()
+                    && !self.sidebar.typing()
+                    && !self.search_focused()
+                    && let Some(session) = self.active_session()
+                {
+                    session.scroll_to_bottom();
+                }
+            }
+            Ime::Commit(text) => {
+                self.preedit = None;
+                self.type_composed(text);
+            }
+            Ime::Disabled => self.preedit = None,
+        }
+        self.dismiss_tip();
+        self.blink.reset(Instant::now());
+        self.request_redraw();
+    }
+
+    /// Text from an input method, for whatever has the keyboard.
+    fn type_composed(&mut self, text: String) {
+        if self.dialog.is_some() || text.is_empty() {
+            return;
+        }
+        if self.typing_panel().is_some() {
+            self.on_files_key(files::DocKey::Insert(text));
+        } else if let Some(text) = self.insert_in_field(text)
+            && let Some(session) = self.active_session()
+            // Typed, not pasted: no bracketed paste around it.
+            && let Some(bytes) =
+                encode_key(TermKey::Text(&text), Modifiers::default(), session.input_mode())
+        {
+            session.write_user_input(bytes);
+        }
+    }
+
+    /// Inserts `text` in the text field that has the keyboard: a search or
+    /// the input box. Gives it back when the program in the terminal has it.
+    fn insert_in_field(&mut self, text: String) -> Option<String> {
+        if self.sidebar.typing() {
+            self.on_file_search_key(EditorKey::Insert(text));
+        } else if self.search_focused() {
+            self.on_search_key(EditorKey::Insert(text));
+        } else if self.at_prompt() {
+            self.on_editor_key(EditorKey::Insert(text));
+        } else {
+            return Some(text);
+        }
+        None
+    }
+
     fn clipboard(&mut self) -> Option<&mut arboard::Clipboard> {
         if self.clipboard.is_none() {
             self.clipboard = arboard::Clipboard::new()
@@ -2140,19 +2252,9 @@ impl App {
             self.paste_image();
             return;
         };
-        if self.sidebar.typing() {
-            self.on_file_search_key(EditorKey::Insert(text));
-            return;
-        }
-        if self.search_focused() {
-            self.on_search_key(EditorKey::Insert(text));
-            return;
-        }
-        if self.at_prompt() {
-            self.on_editor_key(EditorKey::Insert(text));
-            return;
-        }
-        if let Some(session) = self.active_session() {
+        if let Some(text) = self.insert_in_field(text)
+            && let Some(session) = self.active_session()
+        {
             session.write_user_input(encode_paste(&text, session.input_mode()));
         }
     }
@@ -2696,7 +2798,14 @@ struct PaneFrame<'a> {
     close_hovered: bool,
 }
 
-fn paint_pane(p: &mut Painter<'_>, theme: &Theme, frame: &PaneFrame<'_>, scale: f32) {
+/// Returns the cursor of what takes the keys in the pane, if it is in view.
+fn paint_pane<'a>(
+    p: &mut Painter<'_>,
+    theme: &Theme,
+    frame: &'a PaneFrame<'_>,
+    scale: f32,
+    mono: TextStyle,
+) -> Option<Caret<'a>> {
     let pane = frame.pane;
     let layout = pane.layout;
     let [x, y] = layout.content_origin;
@@ -2711,11 +2820,13 @@ fn paint_pane(p: &mut Painter<'_>, theme: &Theme, frame: &PaneFrame<'_>, scale: 
         blocks::paint_backgrounds(p, screen, theme, layout.area, shifted, row_h, scale);
         p.grid(layout.content_origin, screen, pane.view.shift);
     }
+    let mut searching = None;
     if let Some(search) = &pane.search {
         let bar = search::Bar::layout(layout.area, scale);
-        bar.paint(p, theme, scale, search, frame.search_cursor, frame.search_hover);
+        let caret = bar.paint(p, theme, scale, search, frame.search_cursor, frame.search_hover);
+        searching = search.focused.then_some(caret);
     }
-    match layout.input {
+    let typing = match layout.input {
         Some(rect) => {
             let view = BoxView {
                 rect,
@@ -2731,7 +2842,7 @@ fn paint_pane(p: &mut Painter<'_>, theme: &Theme, frame: &PaneFrame<'_>, scale: 
                 cursor_visible: frame.cursor_visible,
                 loading: frame.loading.as_deref(),
             };
-            input_box::paint(p, theme, &view);
+            input_box::paint(p, theme, &view)
         }
         None => {
             if let Some(message) = &frame.loading {
@@ -2739,8 +2850,30 @@ fn paint_pane(p: &mut Painter<'_>, theme: &Theme, frame: &PaneFrame<'_>, scale: 
                 let style = TextStyle { font: FontKind::Mono, size, color: theme.accent };
                 p.text(x, y, message, style);
             }
+            None
         }
-    }
+    };
+    searching.or(typing).or_else(|| program_caret(pane, theme, mono))
+}
+
+/// The cursor of the program in the terminal, if it is in view.
+fn program_caret<'a>(pane: &Pane, theme: &Theme, mono: TextStyle) -> Option<Caret<'a>> {
+    let layout = pane.layout;
+    let (col, row) = pane.snapshot.caret.filter(|_| pane.ready)?;
+    let row = row.checked_sub(pane.view.shift).filter(|row| *row < layout.visible_rows)?;
+    let [left, top] = layout.content_origin;
+    let CellSize { width, height } = layout.cell;
+    Some(Caret {
+        x: left + f32::from(col) * width,
+        y: top + f32::from(row) * height,
+        h: height,
+        left,
+        right: left + f32::from(layout.grid.cols) * width,
+        style: mono,
+        background: theme.background,
+        column: Some(width),
+        after: None,
+    })
 }
 
 impl ApplicationHandler<AppEvent> for App {
@@ -2785,7 +2918,10 @@ impl ApplicationHandler<AppEvent> for App {
                 self.focused = focused;
                 if focused {
                     handoff::remember_window();
+                } else {
+                    self.preedit = None;
                 }
+                self.ime_area = None;
                 self.blink.reset(Instant::now());
                 self.request_redraw();
             }
@@ -2794,6 +2930,10 @@ impl ApplicationHandler<AppEvent> for App {
                     return;
                 }
                 self.dismiss_tip();
+                // The input method has the keys until it is done.
+                if self.preedit.is_some() {
+                    return;
+                }
                 if let Some((_, _, dialog)) = &mut self.dialog {
                     if let Some(choice) = dialog.key(&event.logical_key, self.modifiers) {
                         self.on_dialog_choice(choice);
@@ -2803,9 +2943,7 @@ impl ApplicationHandler<AppEvent> for App {
                 }
                 // The file panel has the keyboard: its keys first, then the
                 // app's shortcuts; nothing reaches the shell.
-                if let Some(panel) = self.files_focused
-                    && self.panel_layout(panel).is_some()
-                {
+                if self.typing_panel().is_some() {
                     let text = event.text.as_ref().map(|t| t.as_str());
                     if let Some(key) = keymap::doc_key(&event.logical_key, text, self.modifiers)
                         && self.on_files_key(key)
@@ -2858,6 +2996,7 @@ impl ApplicationHandler<AppEvent> for App {
                     session.write_user_input(bytes);
                 }
             }
+            WindowEvent::Ime(event) => self.on_ime(event),
             WindowEvent::MouseInput { state, button, .. } => {
                 self.on_mouse_button(state, button);
             }

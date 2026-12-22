@@ -82,6 +82,9 @@ pub struct ScreenSnapshot {
     size: GridSize,
     cells: Vec<CellView>,
     pub cursor: Option<CursorView>,
+    /// Column and row where the program writes, also while it hides the
+    /// cursor: text being composed with an input method goes there.
+    pub caret: Option<(u16, u16)>,
     /// Color used to clear the area around and behind the grid.
     pub background: Rgb,
     /// Command blocks touching the viewport, top to bottom. Empty when the
@@ -95,6 +98,7 @@ impl ScreenSnapshot {
         self.size = size;
         self.background = bg;
         self.cursor = None;
+        self.caret = None;
         self.blocks.clear();
         self.cells.clear();
         self.cells.resize(size.cell_count(), CellView::blank(fg, bg));

@@ -51,6 +51,10 @@ impl Editor {
         &self.text[..self.cursor]
     }
 
+    pub fn after_cursor(&self) -> &str {
+        &self.text[self.cursor..]
+    }
+
     pub fn at_end(&self) -> bool {
         self.cursor == self.text.len()
     }

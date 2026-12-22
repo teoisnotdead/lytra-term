@@ -50,6 +50,11 @@ Las dependencias van **siempre hacia abajo**: ningún crate conoce a los que est
 8. **Una ventana, un proceso.** Para abrir una pestaña desde fuera (`--new-tab`, el menú del Explorador), el
    proceso nuevo le pasa la carpeta a la última ventana usada por un *named pipe* con su id
    (`handoff.rs`) y termina; si ninguna responde, abre la suya. Solo en Windows.
+9. **Un solo camino para el IME.** Todo lo que recibe texto devuelve al dibujarse su `Caret` (dónde está el
+   cursor y con qué estilo escribe). La app se queda con el del campo que tiene el teclado, dibuja ahí lo que
+   se está componiendo y le dice al sistema dónde abrir su ventana (`ime.rs`). Un campo nuevo solo tiene que
+   devolver su `Caret` y aceptar el texto en `App::type_composed`. En la terminal se usa la posición del
+   cursor aunque el programa lo tenga oculto.
 
 ## Flujo de un frame
 
@@ -89,6 +94,8 @@ Conclusiones:
   y con el límite de 60 fps el uso de CPU es similar al de la GPU.
 - `fontdue` decodifica todos los glifos de cada fuente al cargarla (~51 MB para Cascadia + Segoe UI + iconos).
   `ab_glyph` solo guarda los bytes del archivo y decodifica cada glifo la primera vez que se usa (~0,4 MB).
+- Las fuentes de chino, japonés y coreano ocupan hasta 20 MB cada una: solo las carga un carácter de esas
+  escrituras (`CJK_STEMS`).
 - La GPU queda como opción (`[renderer] backend = "gpu"`) para pantallas 4K o de alta frecuencia; si falla al
   iniciar, se vuelve automáticamente a CPU. Forzar API gráfica: `WGPU_BACKEND=dx12|vulkan|gl`.
 

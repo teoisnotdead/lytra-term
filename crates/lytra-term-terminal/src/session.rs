@@ -329,9 +329,12 @@ impl Session {
             VteCursorShape::Beam => Some(CursorShape::Beam),
             VteCursorShape::Underline => Some(CursorShape::Underline),
         };
-        out.cursor = shape.and_then(|shape| {
-            let (col, row) = viewport_position(content.cursor.point, offset)?;
-            Some(CursorView { col, row, shape, color: theme.accent })
+        out.caret = viewport_position(content.cursor.point, offset);
+        out.cursor = shape.zip(out.caret).map(|(shape, (col, row))| CursorView {
+            col,
+            row,
+            shape,
+            color: theme.accent,
         });
 
         for row in 0..self.grid.rows {
