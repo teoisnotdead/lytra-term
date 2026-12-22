@@ -7,10 +7,10 @@ Este repo es público: aquí no van rutas personales, correos ni contenido de no
 
 | Fase | Qué incluye | Estado |
 |---|---|---|
-| 0. Base | Rama, este archivo, generador de notas, punto de comparación | **Terminada**, falta que el usuario la revise |
-| 1. Separar crates | Los `lytra-ui-*`, un commit por crate, Term igual | Aprobada, sin empezar |
+| 0. Base | Rama, este archivo, generador de notas, punto de comparación | **Terminada** |
+| 1. Separar crates | Los `lytra-ui-*`, un commit por crate, Term igual | En curso |
 | 2. Ventana y lectura | Repo `lytra-notes`, abrir y recordar carpeta, explorador, pestañas, Rendered, ícono provisional | Pendiente |
-| 3a. Editar | Ajuste de línea y edición | Pendiente |
+| 3a. Editar | Ajuste de línea, edición con fuente proporcional, elegir la fuente de lectura, negrita y cursiva a la vez | Pendiente |
 | 3b. Guardado seguro | Autoguardado, guardado atómico, aviso de cambio externo | Pendiente |
 | 4. Explorador completo | Crear, renombrar, mover, papelera | Pendiente |
 | 5. Índice y búsqueda | Caché, cambios externos, título y contenido | Pendiente |
@@ -36,12 +36,25 @@ fases 2, 3a y 3b.
 - **Bandeja del sistema** activable, para que el atajo de captura funcione con la ventana cerrada. Notes no se inicia
   con Windows por defecto.
 - **El caché** va fuera de la carpeta de notas. Al borrar una nota o excluir una carpeta, su texto también sale de él.
+- **Fuera de la V1:** *kerning* y emojis compuestos dibujados como uno solo.
+- **Al crear `lytra-notes`** se mueven allá este archivo, las decisiones de Notes y `tools/sample-notes`. En `lytra-term`
+  queda solo lo de los crates compartidos.
 - **La búsqueda** ignora mayúsculas y tildes.
 - **Un solo archivo de ícono**, `assets/icon/lytra-notes.ico`. Notes no dibuja su logo por código, como hace Term.
 
+## Pendiente en Term
+
+Se arreglan después de la fase 1, en commits aparte:
+
+- [ ] El explorador (`sidebar.rs`, `list_dir`) corta en 2.000 entradas por carpeta **antes** de ordenar: en una con más,
+  faltan archivos sin aviso.
+- [ ] El test `a_header_that_wraps_after_a_resize_is_one_block` cuenta las filas de una cabecera que incluye el nombre de
+  la rama: falla en una rama de nombre largo.
+
 ## Pruebas pedidas por fase
 
-- **3a:** tildes, ñ, teclas muertas, emojis, selección y cursor en líneas ajustadas, y una nota de 10.000 líneas.
+- **3a:** tildes, ñ, teclas muertas, emojis, selección y cursor en líneas ajustadas, y una nota de 10.000 líneas. Un emoji compuesto (familia, tono de piel, bandera) no rompe el
+  cursor ni daña el texto al borrar.
 - **5:** al borrar una nota o excluir una carpeta, su texto no queda en el archivo del caché.
 - **8:** cada CLI, al pedirle que cree y edite un archivo, deja la carpeta idéntica, y no lee fuera de ella sin pedir
   permiso.
@@ -82,9 +95,7 @@ se mueve a `lytra-notes` en la fase 2.
 
 ## Cosas a saber
 
-- El test `a_header_that_wraps_after_a_resize_is_one_block` cuenta las filas de una cabecera que incluye el nombre de
-  la rama: falla en una rama de nombre largo. Por eso esta se llama `notes`.
-- `sidebar.rs` corta en 2.000 entradas por carpeta **antes** de ordenar: en una con más, faltan archivos al azar. En
-  Notes no puede pasar.
+- El nombre de esta rama es corto por el test de la cabecera (ver "Pendiente en Term").
+- En Notes, el explorador no puede heredar el corte de 2.000 entradas de `sidebar.rs`.
 - La primera lectura de 5.000 notas recién escritas tardó 5,9 s con 8 hilos (27 s con uno) y las siguientes, unos
   70 ms; probablemente sea el antivirus. El índice no puede bloquear la ventana.
