@@ -25,4 +25,4 @@ pub use input::{
 pub use session::{
     GridPoint, Link, Session, SessionError, SessionEvent, SessionObserver, SpawnOptions,
 };
-pub use shell::{ShellCommand, Syntax, default_shell};
+pub use shell::{InstalledShell, ShellCommand, Syntax, default_shell, installed_shells};

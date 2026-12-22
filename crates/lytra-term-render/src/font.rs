@@ -5,7 +5,8 @@
 //! on Windows, Core Text on macOS) can be plugged in later without touching
 //! the backends.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use ab_glyph::{Font as _, FontVec, ScaleFont as _};
@@ -521,6 +522,66 @@ impl FontIndex {
     }
 }
 
+/// The monospace families installed, plus the one that ships with the app, in
+/// alphabetical order: only those [`FontOptions::family`] can load.
+pub fn mono_families() -> Vec<String> {
+    let index = FontIndex::scan();
+    let mut names: Vec<String> = index
+        .files
+        .iter()
+        .filter(|(stem, _)| !["bold", "italic", "oblique"].iter().any(|s| stem.contains(s)))
+        .filter_map(|(_, path)| mono_family(path))
+        .filter(|name| index.find_family(name).is_some())
+        .chain(std::iter::once(BUNDLED_FAMILY.to_owned()))
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names.dedup();
+    names
+}
+
+/// The family of the font in `path` if it says it is monospace. Reads only
+/// the few bytes that tell: some fonts are 20 MB.
+fn mono_family(path: &Path) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let mut read = |at: u32, len: usize| -> Option<Vec<u8>> {
+        let mut bytes = vec![0; len];
+        file.seek(SeekFrom::Start(at.into())).ok()?;
+        file.read_exact(&mut bytes).ok()?;
+        Some(bytes)
+    };
+    let u32_at = |bytes: &[u8], at: usize| -> Option<u32> {
+        Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+    };
+    let mut start = 0;
+    let mut head = read(0, 16)?;
+    if head.starts_with(b"ttcf") {
+        // Several fonts in a file: the first, which is the one loaded.
+        start = u32_at(&head, 12)?;
+        head = read(start, 16)?;
+    }
+    let tables = usize::from(u16::from_be_bytes([head[4], head[5]]));
+    let directory = read(start.checked_add(12)?, tables * 16)?;
+    let table = |tag: &[u8]| {
+        let entry = directory.as_chunks::<16>().0.iter().find(|entry| entry.starts_with(tag))?;
+        Some((u32_at(entry, 8)?, u32_at(entry, 12)?))
+    };
+    let (post, _) = table(b"post")?;
+    let fixed_pitch = u32_at(&read(post.checked_add(12)?, 4)?, 0)? != 0;
+    let (names, len) = table(b"name").filter(|&(_, len)| fixed_pitch && len < 1 << 20)?;
+    let names = read(names, len as usize)?;
+    let names = ttf_parser::name::Table::parse(&names)?.names;
+    // In English, as the files are named. The typographic family, where there
+    // is one, leaves out the weight.
+    let name = |id: u16| {
+        names
+            .into_iter()
+            .filter(|name| name.name_id == id && name.is_unicode())
+            .filter(|name| matches!(name.language_id, 0 | 0x409))
+            .find_map(|name| name.to_string())
+    };
+    name(ttf_parser::name_id::TYPOGRAPHIC_FAMILY).or_else(|| name(ttf_parser::name_id::FAMILY))
+}
+
 fn collect_fonts(dir: &Path, depth: u8, out: &mut Vec<(String, PathBuf)>) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
@@ -585,6 +646,20 @@ mod tests {
     fn only_chinese_japanese_and_korean_try_their_fonts() {
         assert!("にカ漢汉한ㄱ。Ａ".chars().all(is_cjk));
         assert!(!"añ→✓─●★😀".chars().any(is_cjk));
+    }
+
+    #[test]
+    fn families_to_pick_from() {
+        let hack = concat!(env!("CARGO_MANIFEST_DIR"), "/fonts/Hack-Regular.ttf");
+        assert_eq!(mono_family(Path::new(hack)).as_deref(), Some("Hack"));
+        assert_eq!(mono_family(Path::new(file!())), None, "not a font");
+        let families = mono_families();
+        assert_eq!(families.iter().filter(|name| *name == "Hack").count(), 1);
+        if cfg!(windows) {
+            assert!(families.iter().any(|name| name == "Consolas"), "{families:?}");
+            assert!(!families.iter().any(|name| name == "Arial"), "{families:?}");
+        }
+        println!("{families:?}");
     }
 
     #[test]

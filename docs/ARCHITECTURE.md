@@ -24,7 +24,7 @@ Las dependencias van **siempre hacia abajo**: ningún crate conoce a los que est
 | Crate | Responsabilidad | No sabe nada de |
 |---|---|---|
 | `lytra-term-core` | Tipos de dominio: colores, tamaños, `ScreenSnapshot` (la "foto" de una grilla). | Todo lo demás. |
-| `lytra-term-config` | Leer `config.toml` y los temas de `themes/`, valores por defecto, avisar cuando cambian (un hilo que mira fecha y tamaño cada segundo). | Ventanas, GPU, shells. |
+| `lytra-term-config` | Leer `config.toml` y los temas de `themes/`, cambiar un ajuste sin tocar el resto del archivo (`edit.rs`), valores por defecto, avisar cuando cambian (un hilo que mira fecha y tamaño cada segundo). | Ventanas, GPU, shells. |
 | `lytra-term-terminal` | Lanzar el shell (ConPTY / PTY Unix), emular VT, codificar teclas, selección. | Ventanas y GPU. |
 | `lytra-term-render` | Dibujar texto, iconos, rectángulos y grillas (CPU o GPU); fuentes y caché de glifos. | Qué es una terminal; winit. |
 | `lytra-term` | Orquestar: ventana, barra de título propia, eventos, atajos, pestañas, layout, portapapeles. | Detalles de VT o del dibujo. |

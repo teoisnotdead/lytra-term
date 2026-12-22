@@ -1,8 +1,9 @@
 # Ajustes de Lytra Term.
 #
-# Quita el "#" de una línea para usarla y guarda: el tema, la fuente, el
-# padding y el historial cambian al instante. [shell] y [renderer] se aplican
-# al volver a abrir Lytra Term. Si algo está mal escrito, la ventana lo dice.
+# Casi todo se cambia también en la pestaña de ajustes (el engranaje).
+# Aquí, quita el "#" de una línea para usarla y guarda: se aplica al instante.
+# [shell] y [scrollback] lines valen para las pestañas nuevas, y [renderer] al
+# volver a abrir Lytra Term. Si algo está mal escrito, la ventana lo dice.
 
 [theme]
 # Los temas son archivos en la carpeta "themes", junto a este archivo.

@@ -31,6 +31,13 @@ pub struct Frame {
     pub overscan: u16,
 }
 
+impl Frame {
+    /// For a pane whose shell has no input box.
+    pub fn without_box(self) -> Self {
+        Self { input_height: 0.0, overscan: 0, ..self }
+    }
+}
+
 impl Layout {
     /// Layout of a pane that covers `pane`.
     pub fn compute(pane: Rect, cell: CellSize, frame: Frame) -> Self {

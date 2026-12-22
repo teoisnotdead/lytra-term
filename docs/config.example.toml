@@ -4,8 +4,9 @@
 #   macOS:   ~/Library/Application Support/lytra-term/config.toml
 # Todas las claves son opcionales.
 #
-# Al guardar, Lytra Term aplica el tema, la fuente, el padding y el
-# historial sin reiniciar. [shell] y [renderer] se aplican al volver a abrirla.
+# Casi todo se cambia también en la pestaña de ajustes (el engranaje).
+# Al guardar, Lytra Term lo aplica sin reiniciar. [shell] y [scrollback] lines
+# valen para las pestañas nuevas, y [renderer] al volver a abrirla.
 # Si el archivo tiene un error, la ventana lo muestra y sigue con lo anterior.
 
 [font]

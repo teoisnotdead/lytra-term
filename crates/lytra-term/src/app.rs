@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use lytra_term_config::{Config, RendererBackend, Theme};
+use lytra_term_config::{Config, RendererBackend, Setting, Theme};
 use lytra_term_core::{CellSize, CellStyle, PixelSize, Rect, ScreenSnapshot, SessionId};
 use lytra_term_render::{BackendKind, FontKind, FontOptions, Painter, Renderer, TextStyle};
 use lytra_term_terminal::{
@@ -42,12 +42,14 @@ use crate::layout::{Frame, Layout};
 use crate::menu::{Menu, MenuKind};
 use crate::panes::{Axis, Divider, Geometry, PaneId, Panes};
 use crate::search::{self, Search};
+use crate::settings_page::{self, Outcome, SettingsPage};
 use crate::sidebar::{self, Sidebar, View as SidebarView};
 use crate::tabs::Tabs;
 use crate::tooltip::{Rest, Tip};
 use crate::zoom;
 
 const APP_NAME: &str = "Lytra Term";
+const SETTINGS_TITLE: &str = "Settings";
 const MIN_FONT_SIZE: f32 = 6.0;
 const MAX_FONT_SIZE: f32 = 48.0;
 /// Frames are capped at this rate; output arriving faster is coalesced.
@@ -92,6 +94,10 @@ struct Pane {
     title: Option<String>,
     /// Name of the shell, e.g. "PowerShell".
     shell_name: String,
+    /// How it reads a command line.
+    syntax: Syntax,
+    /// It has an input box: its integration tells when it waits.
+    boxed: bool,
     snapshot: ScreenSnapshot,
     /// Command line of the input box.
     editor: Editor,
@@ -310,7 +316,7 @@ struct Ui {
     chrome: Chrome,
     /// Below the title bar: where the panes go.
     content: Rect,
-    /// What surrounds the grid in each pane.
+    /// What surrounds the grid in each pane with an input box.
     frame: Frame,
     cell: CellSize,
     /// Space between panes.
@@ -375,14 +381,17 @@ pub struct App {
     /// Where the first tab opens, if the command line said.
     first_folder: Option<PathBuf>,
     ui: Option<Ui>,
+    /// The page of these tabs is `settings`.
     tabs: Tabs<Tab>,
+    settings: SettingsPage,
     next_session: u64,
     modifiers: ModifiersState,
     mouse: Mouse,
     pacer: FramePacer,
     clipboard: Option<arboard::Clipboard>,
-    /// Which command names are programs, for coloring the input box.
-    programs: Programs,
+    /// Which command names are programs, for coloring the input box, by
+    /// [`Syntax`].
+    programs: [Programs; 2],
     /// Commands run from the input box, shared by all tabs.
     history: History,
     /// The file explorer on the left.
@@ -439,12 +448,13 @@ impl App {
             first_folder,
             ui: None,
             tabs: Tabs::default(),
+            settings: SettingsPage::default(),
             next_session: 1,
             modifiers: ModifiersState::empty(),
             mouse: Mouse::default(),
             pacer: FramePacer { last_frame: Instant::now(), pending: false },
             clipboard: None,
-            programs: Programs::new(syntax),
+            programs: [Syntax::PowerShell, Syntax::Posix].map(Programs::new),
             history,
             sidebar: Sidebar::default(),
             sidebar_click: None,
@@ -546,12 +556,13 @@ impl App {
         shell_command(&self.config)
     }
 
-    /// How that shell reads a command line.
+    /// How the focused shell reads a command line.
     fn syntax(&self) -> Syntax {
-        syntax(&self.config)
+        self.focused_pane().map_or_else(|| syntax(&self.config), |pane| pane.syntax)
     }
 
-    /// The input box needs the shell integration to know when the shell waits.
+    /// Whether new shells get an input box: it needs the shell integration
+    /// to know when the shell waits.
     fn uses_input_box(&self) -> bool {
         self.config.shell.integration
             && self.shell_command().is_some_and(|shell| shell.supports_integration())
@@ -569,11 +580,10 @@ impl App {
         let chrome = Chrome::layout(size.width as f32, scale as f32, tabs);
         let padding = (self.config.window.padding * scale as f32).round();
         let cell = renderer.cell_size();
-        let with_box = self.uses_input_box();
         let frame = Frame {
             padding,
-            input_height: if with_box { input_box::height(cell.height, scale as f32) } else { 0.0 },
-            overscan: if with_box { input_box::OVERSCAN } else { 0 },
+            input_height: input_box::height(cell.height, scale as f32),
+            overscan: input_box::OVERSCAN,
         };
         let top = chrome.height();
         // The sidebar, when open, takes the left side: see `sidebar_area`.
@@ -594,7 +604,7 @@ impl App {
     fn relayout(&mut self) {
         let Some(ui) = &self.ui else { return };
         let scale = ui.window.scale_factor();
-        let (chrome, content, frame) = self.compute_layout(&ui.renderer, scale, self.tabs.len());
+        let (chrome, content, frame) = self.compute_layout(&ui.renderer, scale, self.tabs.count());
         let cell = ui.renderer.cell_size();
         let gap = (PANE_GAP * scale as f32).round().max(1.0);
         if let Some(ui) = &mut self.ui {
@@ -612,6 +622,7 @@ impl App {
                 let Some(pane) = tab.panes.get_mut(id) else { continue };
                 pane.header = (header_h > 0.0).then_some(Rect { h: header_h, ..rect });
                 let body = Rect { y: rect.y + header_h, h: (rect.h - header_h).max(0.0), ..rect };
+                let frame = if pane.boxed { frame } else { frame.without_box() };
                 let layout = Layout::compute(body, cell, frame);
                 let layout = if pane.full_screen { layout.full_screen() } else { layout };
                 if layout.grid != pane.layout.grid || layout.cell != pane.layout.cell {
@@ -634,8 +645,8 @@ impl App {
 
         let working_directory =
             folder.filter(|folder| folder.is_dir()).or_else(|| self.new_shell_folder());
-        let configured = &self.config.shell;
-        let integrate = configured.integration;
+        let integrate = self.config.shell.integration;
+        let (syntax, boxed) = (syntax(&self.config), self.uses_input_box());
         let shell = self
             .shell_command()
             .map(|shell| if integrate { shell.with_integration() } else { shell });
@@ -653,6 +664,8 @@ impl App {
             session,
             title: None,
             shell_name,
+            syntax,
+            boxed,
             snapshot: ScreenSnapshot::default(),
             editor: Editor::default(),
             menu: None,
@@ -672,7 +685,8 @@ impl App {
     /// Opens a tab in `folder` or, without one, in the focused shell's.
     fn open_tab(&mut self, folder: Option<PathBuf>) -> anyhow::Result<()> {
         let Some(ui) = &self.ui else { return Ok(()) };
-        let layout = Layout::compute(ui.content, ui.cell, ui.frame);
+        let frame = if self.uses_input_box() { ui.frame } else { ui.frame.without_box() };
+        let layout = Layout::compute(ui.content, ui.cell, frame);
         let pane = self.spawn_pane(layout, folder)?;
         self.tabs.open(Tab::new(Panes::new(pane)));
         self.relayout();
@@ -696,6 +710,10 @@ impl App {
     /// Closes tab `index`, after asking about unsaved files and running
     /// programs.
     fn close_tab(&mut self, index: usize) {
+        if self.tabs.page_index() == Some(index) {
+            self.close_settings();
+            return;
+        }
         if let Some(tab) = self.tab_session(index) {
             self.request_close(Closing::Tab { tab }, Stage::Files);
         }
@@ -736,7 +754,7 @@ impl App {
                 .filter(|&index| self.tabs.get(index).is_some_and(|t| t.panes.len() == 1))
                 .into_iter()
                 .collect(),
-            Closing::Window => (0..self.tabs.len()).collect(),
+            Closing::Window => (0..self.tabs.iter().count()).collect(),
         }
     }
 
@@ -799,7 +817,7 @@ impl App {
         if stage != Stage::Now {
             let commands = self.running_in(&closing);
             if !commands.is_empty() {
-                let dialog = running_dialog(&closing, &commands, self.tabs.len());
+                let dialog = running_dialog(&closing, &commands, self.tabs.count());
                 self.dialog = Some((closing, Stage::Programs, dialog));
                 return;
             }
@@ -886,7 +904,7 @@ impl App {
     fn close_tab_now(&mut self, index: usize) {
         // Dropping the tab shuts its sessions (and shells) down.
         drop(self.tabs.close(index));
-        if self.tabs.is_empty() {
+        if self.tabs.count() == 0 {
             self.exit_requested = true;
         } else {
             self.files_focused = None;
@@ -922,6 +940,9 @@ impl App {
 
     fn on_active_tab_changed(&mut self) {
         self.mouse.selecting = false;
+        if !self.tabs.page_in_view() {
+            self.settings.leave();
+        }
         self.blink.reset(Instant::now());
         self.update_window_title();
         self.request_redraw();
@@ -934,8 +955,13 @@ impl App {
     }
 
     fn update_window_title(&self) {
-        if let (Some(ui), Some(tab)) = (&self.ui, self.tabs.active()) {
-            ui.window.set_title(&format!("{} — {APP_NAME}", tab.title()));
+        let title = if self.tabs.page_in_view() {
+            Some(SETTINGS_TITLE)
+        } else {
+            self.tabs.active().map(Tab::title)
+        };
+        if let (Some(ui), Some(title)) = (&self.ui, title) {
+            ui.window.set_title(&format!("{title} — {APP_NAME}"));
         }
     }
 
@@ -967,11 +993,15 @@ impl App {
         let scale = ui.window.scale_factor() as f32;
         if let Some(hit) = mouse.hover {
             let (label, action) = match hit {
-                ChromeHit::Tab(i) => (self.tabs.get(i)?.title(), Some(Action::SelectTab(i))),
+                ChromeHit::Tab(i) => {
+                    let title = self.tabs.get(i).map_or(SETTINGS_TITLE, Tab::title);
+                    (title, Some(Action::SelectTab(i)))
+                }
                 ChromeHit::CloseTab(i) => {
                     // The shortcut closes the focused pane: the tab, when
                     // it is its only one.
-                    let same = i == self.tabs.active_index() && self.tabs.get(i)?.panes.len() == 1;
+                    let same = i == self.tabs.active_index()
+                        && self.tabs.get(i).is_none_or(|tab| tab.panes.len() == 1);
                     ("Close tab", same.then_some(Action::ClosePane))
                 }
                 ChromeHit::NewTab => ("New tab", Some(Action::NewTab)),
@@ -979,7 +1009,7 @@ impl App {
                     ("Hide sidebar", Some(Action::ToggleSidebar))
                 }
                 ChromeHit::Sidebar => ("Show sidebar", Some(Action::ToggleSidebar)),
-                ChromeHit::Settings => ("Settings", Some(Action::OpenSettings)),
+                ChromeHit::Settings => (SETTINGS_TITLE, Some(Action::OpenSettings)),
                 ChromeHit::Minimize => ("Minimize", None),
                 ChromeHit::Maximize if ui.window.is_maximized() => ("Restore", None),
                 ChromeHit::Maximize => ("Maximize", None),
@@ -1182,10 +1212,11 @@ impl App {
 
     fn on_editor_key(&mut self, key: EditorKey) {
         self.blink.reset(Instant::now());
-        let syntax = self.syntax();
         let Self { tabs, history, programs, .. } = self;
         let Some(tab) = tabs.active_mut() else { return };
         let pane = tab.panes.focused_mut();
+        let syntax = pane.syntax;
+        let programs = &mut programs[syntax as usize];
         // The shell's folder, for completing paths.
         let cwd = pane.view.prompt.as_ref().and_then(|p| complete::expand_home(&p.path));
         let mut complete_word = |editor: &Editor| {
@@ -1283,6 +1314,8 @@ impl App {
         self.tip_shown = self.mouse.rest.shows(now);
         // Not when its button moved away from under the pointer.
         let tip = self.tip_under_pointer().filter(|tip| self.mouse.rest.shows_on(tip.anchor, now));
+        self.update_settings();
+        let settings = self.tabs.page_in_view().then_some(&self.settings);
         let Some(ui) = &mut self.ui else { return };
         let started = Instant::now();
         self.pacer.last_frame = started;
@@ -1344,7 +1377,9 @@ impl App {
             let focused = tab.panes.focused_id();
             for (id, pane) in tab.panes.iter() {
                 let is_focused = id == focused;
-                let spans = highlight::spans(pane.editor.text(), |name| programs.exists(name));
+                let spans = highlight::spans(pane.editor.text(), |name| {
+                    programs[pane.syntax as usize].exists(name)
+                });
                 // Gray rest of the latest matching command, after the cursor.
                 let suggests = is_focused && pane.menu.is_none() && preedit.is_none();
                 let suggestion = (suggests && pane.editor.at_end())
@@ -1378,6 +1413,12 @@ impl App {
         let dim = panes.len() > 1;
 
         let active = self.tabs.active_index();
+        let page = self.tabs.page_index().map(|index| TabView {
+            title: SETTINGS_TITLE,
+            active: index == active,
+            settings: true,
+            attention: false,
+        });
         let views: Vec<TabView<'_>> = self
             .tabs
             .iter()
@@ -1385,8 +1426,10 @@ impl App {
             .map(|(i, tab)| TabView {
                 title: tab.title(),
                 active: i == active,
+                settings: false,
                 attention: tab.panes.iter().any(|(_, pane)| pane.attention),
             })
+            .chain(page)
             .collect();
 
         let config_error = self.config_error.as_deref();
@@ -1425,6 +1468,11 @@ impl App {
         let window_area = Rect::new(0.0, 0.0, size.width as f32, size.height as f32);
         let mut ime_area = None;
         ui.renderer.render(theme.background, |p: &mut Painter<'_>| {
+            if let Some(settings) = settings {
+                settings.paint(p, theme, content, scale);
+                // It may be scrolled under the title bar.
+                p.rect(0.0, 0.0, window_area.w, chrome.height(), theme.background);
+            }
             chrome.paint(p, theme, &views, state);
             // The cursor of whatever has the keyboard.
             let mut caret = None;
@@ -1471,10 +1519,16 @@ impl App {
                     None => caret.area(),
                 });
             }
+            // At the bottom of the settings: their button to open the file, which
+            // may be what the notice calls for, is at the top.
+            let notice_area = match settings {
+                Some(_) => Rect { y: content.y + content.h - (60.0 * scale).round(), ..content },
+                None => content,
+            };
             if let Some(error) = config_error {
-                chrome::paint_notice(p, theme, content, scale, "Settings not applied", error);
+                chrome::paint_notice(p, theme, notice_area, scale, "Settings not applied", error);
             } else if let Some((title, detail)) = files_notice {
-                chrome::paint_notice(p, theme, content, scale, title, detail);
+                chrome::paint_notice(p, theme, notice_area, scale, title, detail);
             }
             if let Some(tip) = tip {
                 tip.paint(p, theme, window_area, scale);
@@ -1484,8 +1538,8 @@ impl App {
             }
         });
         log::debug!("frame in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
-        // A question takes keys, not text.
-        let allowed = self.dialog.is_none();
+        // A question and the settings take keys, not text.
+        let allowed = self.dialog.is_none() && (settings.is_none() || sidebar.typing());
         if allowed != self.ime_allowed {
             self.ime_allowed = allowed;
             self.ime_area = None;
@@ -1618,6 +1672,8 @@ impl App {
                 if let Some(tab) = self.tabs.active() {
                     let pane = tab.panes.focused_id();
                     self.close_pane(self.tabs.active_index(), pane);
+                } else if self.tabs.page_in_view() {
+                    self.close_settings();
                 }
             }
             Action::SplitRight | Action::SplitDown => {
@@ -1675,7 +1731,7 @@ impl App {
             Action::FontReset => self.set_font_size(self.config.font.size),
             Action::Find => self.open_search(),
             Action::FindInFiles => self.open_file_search(),
-            Action::OpenSettings => crate::settings::open(),
+            Action::OpenSettings => self.open_settings(),
             Action::ToggleSidebar => self.toggle_sidebar(),
         }
     }
@@ -1705,6 +1761,10 @@ impl App {
             Ok(config) => {
                 self.config_error = None;
                 self.apply_config(config);
+                // A theme file may be new or have other colors.
+                if self.tabs.page_index().is_some() {
+                    self.settings.catalog.themes = Config::themes(&path);
+                }
             }
             Err(err) => {
                 log::warn!("{err}; keeping the current settings");
@@ -1714,15 +1774,15 @@ impl App {
         self.request_redraw();
     }
 
-    /// Switches to `new` settings. The shell and the renderer stay as they
-    /// started: running shells could not follow them.
-    fn apply_config(&mut self, mut new: Config) {
-        if new.shell != self.config.shell || new.renderer != self.config.renderer {
-            log::info!("[shell] and [renderer] changes apply after restarting Lytra Term");
-        }
-        new.shell = self.config.shell.clone();
-        new.renderer = self.config.renderer;
+    /// Switches to `new` settings. Shells already open stay as they are; a
+    /// new one is for the next tabs. The renderer needs a restart.
+    fn apply_config(&mut self, new: Config) {
         let old = std::mem::replace(&mut self.config, new);
+        if self.config.shell.program != old.shell.program {
+            // With what was run in the new shell before.
+            let shell = self.shell_command();
+            self.history = History::load(shell.as_ref(), syntax(&self.config));
+        }
         let font = &self.config.font;
         if font.size != old.font.size {
             // A new size in the file wins over Ctrl+= / Ctrl+-.
@@ -1734,6 +1794,95 @@ impl App {
         } else if self.config.window.padding != old.window.padding {
             self.relayout();
         }
+    }
+
+    /// Opens the settings tab, or goes back to it.
+    fn open_settings(&mut self) {
+        if self.tabs.page_index().is_none() {
+            self.settings = SettingsPage::new(settings_page::Catalog {
+                themes: Config::default_path().map(|p| Config::themes(&p)).unwrap_or_default(),
+                fonts: lytra_term_render::mono_families(),
+                shells: lytra_term_terminal::installed_shells(),
+                default_shell: lytra_term_terminal::default_shell(),
+            });
+        }
+        self.tabs.open_page();
+        self.sidebar.search.focused = false;
+        self.files_focused = None;
+        self.update_settings();
+        self.relayout();
+        self.on_active_tab_changed();
+    }
+
+    /// Closes the settings tab; with no other left, the window too.
+    fn close_settings(&mut self) {
+        self.tabs.close_page();
+        // Lets go of the themes and the list of fonts.
+        self.settings = SettingsPage::default();
+        if self.tabs.count() == 0 {
+            self.exit_requested = true;
+            return;
+        }
+        self.relayout();
+        self.on_active_tab_changed();
+    }
+
+    /// Where the settings page is, when it is in view, and the scale.
+    fn settings_area(&self) -> Option<(Rect, f32)> {
+        let ui = self.ui.as_ref().filter(|_| self.tabs.page_in_view())?;
+        Some((ui.content, ui.window.scale_factor() as f32))
+    }
+
+    /// Puts the settings in use on the page.
+    fn update_settings(&mut self) {
+        let Some((area, scale)) = self.settings_area() else { return };
+        let window = self.ui.as_ref().filter(|ui| !ui.window.is_maximized()).map(|ui| {
+            let size = ui.window.inner_size().to_logical::<u32>(ui.window.scale_factor());
+            (size.width, size.height)
+        });
+        let folder = self.focused_folder();
+        self.settings.update(&settings_page::Current {
+            config: &self.config,
+            font_size: self.font_size,
+            window,
+            folder,
+        });
+        self.settings.clamp_scroll(area, scale);
+    }
+
+    /// Does what a click or a key in the settings page asks for.
+    fn on_settings(&mut self, outcome: Option<Outcome>) {
+        match outcome {
+            Some(Outcome::OpenFile) => crate::settings::open(),
+            Some(Outcome::Change(setting)) => self.change_setting(&setting),
+            None => {}
+        }
+        self.request_redraw();
+    }
+
+    /// Writes `setting` to the config file and applies it.
+    fn change_setting(&mut self, setting: &Setting) {
+        let Some(path) = Config::default_path() else {
+            log::warn!("this system has no config folder");
+            return;
+        };
+        match Config::change(&path, setting) {
+            Ok(config) => {
+                self.config_error = None;
+                self.files_notice = None;
+                self.apply_config(config);
+                // It wins over Ctrl+=, even when the file already had it.
+                if let Setting::FontSize(size) = setting {
+                    self.set_font_size(*size);
+                }
+            }
+            Err(err) => {
+                log::warn!("{err}");
+                self.files_notice = Some(("Setting not saved", err.summary()));
+            }
+        }
+        // The next key may come before the next frame.
+        self.update_settings();
     }
 
     /// Where the sidebar is, when it is open: left of the panes.
@@ -1878,15 +2027,17 @@ impl App {
             .or_else(|| self.config.shell.working_directory.clone())
     }
 
-    /// The folder of the focused shell: from its prompt when the shell
-    /// integration reports it, else where it started.
+    /// The folder of the focused shell (the last one, while the settings are
+    /// in view): from its prompt when the shell integration reports it, else
+    /// where it started.
     fn focused_folder(&self) -> Option<PathBuf> {
-        let from_prompt = self.focused_pane().and_then(|pane| {
+        let pane = self.tabs.last_active().map(|tab| tab.panes.focused());
+        let from_prompt = pane.and_then(|pane| {
             let prompt = pane.view.prompt.as_ref().or(pane.view.last_prompt.as_ref())?;
             complete::expand_home(&prompt.path)
         });
         from_prompt
-            .or_else(|| self.focused_pane()?.started_in.clone())
+            .or_else(|| pane?.started_in.clone())
             .or_else(|| self.config.shell.working_directory.clone())
             .or_else(|| std::env::current_dir().ok())
     }
@@ -1936,9 +2087,18 @@ impl App {
         })
     }
 
+    /// Goes from the settings to the terminal, for what happens there.
+    fn leave_settings(&mut self) {
+        if self.tabs.page_in_view() {
+            self.tabs.leave_page();
+            self.on_active_tab_changed();
+        }
+    }
+
     /// Opens `path` in the active tab, in the editor or, for Markdown,
     /// formatted in its own panel, and gives that panel the keyboard.
     fn open_file(&mut self, path: &Path) {
+        self.leave_settings();
         let panel = Panel::for_path(path);
         let Some(tab) = self.tabs.active_mut() else { return };
         let files = tab.panel_mut(panel);
@@ -2133,6 +2293,7 @@ impl App {
     /// Runs `command` in the focused shell, as if typed and Enter pressed.
     /// Does nothing while a program runs in a shell with the input box.
     fn type_command(&mut self, command: &str) {
+        self.leave_settings();
         if self.focused_pane().is_some_and(|pane| pane.layout.input.is_some()) {
             if !self.at_prompt() {
                 return;
@@ -2150,6 +2311,7 @@ impl App {
 
     /// Types `text` where the keyboard would: the input box or the shell.
     fn type_text(&mut self, text: &str) {
+        self.leave_settings();
         if self.at_prompt() {
             self.on_editor_key(EditorKey::Insert(text.to_owned()));
         } else if let Some(session) = self.active_session() {
@@ -2388,6 +2550,11 @@ impl App {
                         }
                         // A click anywhere else takes the keyboard there.
                         self.sidebar.search.focused = false;
+                        if let Some((area, scale)) = self.settings_area() {
+                            self.settings.press(area, scale, x, y);
+                            self.request_redraw();
+                            return;
+                        }
                         if let Some((panel, layout)) = self.panel_at(x, y) {
                             self.on_files_press(panel, &layout, x, y);
                             return;
@@ -2477,6 +2644,10 @@ impl App {
                         self.close_pane(tab, id);
                     }
                     return;
+                }
+                if let Some((area, scale)) = self.settings_area() {
+                    let outcome = self.settings.release(area, scale, x, y);
+                    self.on_settings(outcome);
                 }
                 let pressed = self.mouse.pressed.take();
                 if pressed.is_none() || pressed != hit {
@@ -2579,6 +2750,10 @@ impl App {
             self.panel_at(x, y).filter(|_| resize.is_none()).and_then(|(panel, layout)| {
                 Some((panel, self.tabs.active()?.panel(panel).hit(&layout, x, y)))
             });
+        let settings_hit = self
+            .settings_area()
+            .filter(|_| resize.is_none())
+            .and_then(|(area, scale)| self.settings.hit(area, scale, x, y));
         let on_link = self.update_link_hover();
         let on_sidebar_line = hover.is_none() && self.sidebar_line_at(x, y).is_some();
         let cursor = match (resize, divider) {
@@ -2588,7 +2763,7 @@ impl App {
             (None, Some(_)) => CursorIcon::NsResize,
             (None, None) if matches!(files_hit, Some((_, FileHit::Text(_)))) => CursorIcon::Text,
             (None, None) if matches!(files_hit, Some((_, FileHit::Link(_)))) => CursorIcon::Pointer,
-            (None, None) if on_link => CursorIcon::Pointer,
+            (None, None) if on_link || settings_hit.is_some() => CursorIcon::Pointer,
             (None, None) => CursorIcon::Default,
         };
         if let Some(ui) = &self.ui
@@ -2598,6 +2773,9 @@ impl App {
             self.mouse.cursor = cursor;
         }
 
+        if self.settings.set_hover(settings_hit) {
+            self.request_redraw();
+        }
         if hover != self.mouse.hover {
             self.mouse.hover = hover;
             self.request_redraw();
@@ -2711,6 +2889,11 @@ impl App {
                     self.sidebar.search.scroll(whole, body, scale);
                 }
             }
+            self.request_redraw();
+            return;
+        }
+        if let Some((area, scale)) = self.settings_area() {
+            self.settings.wheel(whole, area, scale, x, y);
             self.request_redraw();
             return;
         }
@@ -2974,6 +3157,12 @@ impl ApplicationHandler<AppEvent> for App {
                     }
                     return;
                 }
+                if let Some((area, scale)) = self.settings_area() {
+                    let key = &event.logical_key;
+                    let outcome = self.settings.key(key, self.modifiers, area, scale);
+                    self.on_settings(outcome);
+                    return;
+                }
                 if self.search_focused() {
                     let text = event.text.as_ref().map(|t| t.as_str());
                     if let Some(key) = keymap::editor_key(&event.logical_key, text, self.modifiers)
@@ -3008,6 +3197,7 @@ impl ApplicationHandler<AppEvent> for App {
                 self.sidebar.set_button_hover(None);
                 self.sidebar.set_hover(None);
                 self.sidebar.search.set_hover(None);
+                self.settings.set_hover(None);
                 self.mouse.files_hover = None;
                 self.mouse.search_hover = None;
                 self.mouse.pane_close_hover = None;

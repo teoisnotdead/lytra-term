@@ -9,6 +9,7 @@
 //! `[theme] preset = "<name>"` picks one. [`watch`] tells when any of these
 //! files changes, so the app can apply them without restarting.
 
+mod edit;
 mod theme;
 mod watch;
 
@@ -16,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub use edit::Setting;
 pub use theme::{BUILTIN_THEMES, Theme};
 pub use watch::watch;
 
@@ -29,6 +31,8 @@ const MAX_THEME_DEPTH: usize = 8;
 pub enum ConfigError {
     #[error("could not read {path}: {source}")]
     Read { path: PathBuf, source: std::io::Error },
+    #[error("could not write {path}: {source}")]
+    Write { path: PathBuf, source: std::io::Error },
     #[error("invalid config in {path}: {source}")]
     Parse {
         path: PathBuf,
@@ -51,7 +55,9 @@ impl ConfigError {
                 .map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
         };
         match self {
-            Self::Read { path, source } => format!("{}: {source}", file(path)),
+            Self::Read { path, source } | Self::Write { path, source } => {
+                format!("{}: {source}", file(path))
+            }
             Self::Parse { path, line, source } => {
                 let message = source.message().lines().next().unwrap_or_default();
                 match line {
@@ -72,6 +78,8 @@ pub struct Config {
     pub window: WindowConfig,
     pub scrollback: ScrollbackConfig,
     pub renderer: RendererConfig,
+    /// The theme picked by name, if any, before single colors replace its own.
+    pub theme_name: Option<String>,
     pub theme: Theme,
 }
 
@@ -201,6 +209,7 @@ impl Config {
             scrollback: file.scrollback,
             renderer: file.renderer,
             theme: file.theme.apply(base),
+            theme_name: file.theme.preset,
         })
     }
 
@@ -247,6 +256,35 @@ impl Config {
         Ok(())
     }
 
+    /// The themes to pick from, by name: the built-in ones and then the files
+    /// in the themes folder next to the config at `path`. Files with mistakes
+    /// are left out.
+    pub fn themes(path: &Path) -> Vec<(String, Theme)> {
+        let dir = Self::themes_dir(path);
+        let mut own: Vec<String> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "toml"))
+            .filter_map(|path| Some(path.file_stem()?.to_str()?.to_owned()))
+            .filter(|name| !BUILTIN_THEMES.contains(&name.as_str()))
+            .collect();
+        own.sort();
+        BUILTIN_THEMES
+            .iter()
+            .map(|name| (*name).to_owned())
+            .chain(own)
+            .filter_map(|name| match named_theme(&name, Some(&dir), 0) {
+                Ok(theme) => Some((name, theme)),
+                Err(err) => {
+                    log::warn!("theme {name}: {err}");
+                    None
+                }
+            })
+            .collect()
+    }
+
     /// Writes a config file at `path` with every setting listed, commented
     /// out, unless there is one already.
     pub fn create_if_missing(path: &Path) -> std::io::Result<()> {
@@ -266,12 +304,14 @@ const CONFIG_TEMPLATE: &str = include_str!("config.template.toml");
 
 fn parse_toml<T: serde::de::DeserializeOwned>(text: &str, path: &Path) -> Result<T, ConfigError> {
     toml::from_str(text).map_err(|source| {
-        let line = source.span().map(|span| {
-            let before = text.get(..span.start).unwrap_or(text);
-            before.matches('\n').count() + 1
-        });
+        let line = source.span().map(|span| line_of(text, span.start));
         ConfigError::Parse { path: path.to_owned(), line, source: Box::new(source) }
     })
+}
+
+/// The line, from 1, that byte `at` of `text` is in.
+fn line_of(text: &str, at: usize) -> usize {
+    text.get(..at).unwrap_or(text).matches('\n').count() + 1
 }
 
 /// The theme called `name`: the file `<name>.toml` in `themes`, else the
@@ -436,6 +476,19 @@ mod tests {
         let cfg = Config::load_from(&config).expect("valid");
         assert_eq!(cfg.theme.foreground, lytra_term_core::Rgb::hex(0x123456));
         assert_eq!(cfg.theme.background, Theme::default().background);
+    }
+
+    #[test]
+    fn themes_to_pick_from() {
+        let config = temp_config("list");
+        let themes = Config::themes_dir(&config);
+        write(&themes.join("mine.toml"), "background = \"#101010\"\n");
+        write(&themes.join("bad.toml"), "accent = \"violet\"\n");
+        write(&themes.join("dark.toml"), "background = \"#202020\"\n");
+        let found = Config::themes(&config);
+        let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["dark", "lytra", "mine"]);
+        assert_eq!(found[0].1.background, lytra_term_core::Rgb::hex(0x202020), "its file");
     }
 
     #[test]

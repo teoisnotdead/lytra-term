@@ -49,7 +49,7 @@ pub enum ChromeHit {
     NewTab,
     /// Shows or hides the file explorer on the left.
     Sidebar,
-    /// The gear: opens the settings file.
+    /// The gear: opens the settings tab.
     Settings,
     Minimize,
     Maximize,
@@ -69,6 +69,8 @@ struct TabRects {
 pub struct TabView<'a> {
     pub title: &'a str,
     pub active: bool,
+    /// The settings, with a gear for an icon.
+    pub settings: bool,
     /// Something ended there, or asks for an answer, and nobody looked yet.
     pub attention: bool,
 }
@@ -210,7 +212,11 @@ impl Chrome {
             let icon_box = s(16.0);
             let icon_x = body.x + s(12.0);
             let mark = Rect::new(icon_x, body.y, icon_box, body.h).centered(icon_box, icon_box);
-            lytra_mark(p, mark, mark_color, behind);
+            if tab.settings {
+                button_icon(p, mark, ICON_SETTINGS, s(ICON_SIZE + 2.0), mark_color);
+            } else {
+                lytra_mark(p, mark, mark_color, behind);
+            }
             let text_x = icon_x + icon_box + s(8.0);
             let show_close = tab.active || hovered;
             let text_end =

@@ -15,13 +15,14 @@ webview.
 - [x] Fuente Hack incluida (la de Warp) a 13 px; cursor de la caja de entrada que parpadea como en Warp
 - [x] Pestañas (barra clicable, `+`), historial con rueda del ratón, selección y copiar/pegar
 - [x] Configuración TOML que se aplica al guardar, sin reiniciar; los errores se muestran en la ventana
+- [x] Ajustes en una pestaña (engranaje o `Ctrl+,`): tema, fuente, terminal (las que haya instaladas), carpeta inicial, historial, tamaño de la ventana… Cada cambio se aplica al momento y se escribe en `config.toml` sin tocar el resto del archivo, que se puede seguir editando a mano
 - [x] Temas como archivos en `%APPDATA%\lytra-term\themes\` (`dark` y `lytra` incluidos): copia uno, cámbialo y elígelo con `[theme] preset = "nombre"`
 - [x] Paneles divididos: cada uno con su shell y su caja de entrada; clic o `Alt+flechas` para cambiar, arrastrar la línea para redimensionar
 - [x] Clics, arrastre y rueda del ratón para los programas que los piden (Claude Code, lazygit, vim); con `Shift` se selecciona texto como siempre
 - [x] Avisos: cuando Claude Code termina o pide algo (o un programa hace sonar la campana) y no lo estás mirando, su pestaña muestra un punto y el icono de la barra de tareas parpadea
 - [x] Buscar en la terminal con `Ctrl+F`: en pantalla y en todo el historial, sin distinguir mayúsculas, con los resultados resaltados
 - [x] Métodos de entrada (IME): chino, japonés, coreano, y el panel de emojis de Windows (`Win+.`). Lo que compones se ve subrayado en el cursor, en la terminal, la caja de entrada, las búsquedas y el editor
-- [x] Bash (también Git Bash en Windows) con lo mismo que PowerShell: bloques, caja de entrada, historial de `~/.bash_history`, autocompletado y coloreado. Se elige con `[shell] program`
+- [x] Bash (también Git Bash en Windows) con lo mismo que PowerShell: bloques, caja de entrada, historial de `~/.bash_history`, autocompletado y coloreado. Se elige en los ajustes y vale para las pestañas y paneles nuevos
 - [x] Zsh, el shell de macOS, con lo mismo; el historial, de `~/.zsh_history`. Tu `.zshrc` se carga igual que siempre (alias, plugins), pero el prompt es el de Lytra Term
 - [x] Explorador de archivos: los archivos y carpetas que ignora `.gitignore` se ven más apagados, como en VS Code
 - [x] La terminal se abre en tu carpeta de usuario (`~`), o en la de `[shell] working_directory`
@@ -45,7 +46,6 @@ webview.
 
 ### Después (cuando no quede nada pendiente arriba)
 
-- [ ] Ajustes en una pestaña: el engranaje abre una página con las opciones (terminal, tema, fuente…) en vez del Bloc de notas; editar el archivo a mano sigue siendo posible
 - [ ] Dos temas incluidos más, y "crear otro tema" desde los ajustes: hace una copia del actual para que cada uno la cambie a su gusto
 - [ ] Fondo de la terminal transparente, con la opacidad en los ajustes
 - [ ] Decidir si la configuración pasa de TOML a JSON: hoy cuesta saber cómo añadir una opción
@@ -95,13 +95,13 @@ También añade al menú del Explorador "Abrir Lytra Term en una pestaña nueva"
 | `Ctrl+F` | Buscar en la salida del panel. `Enter` / `↑` va al resultado anterior (hacia arriba), `Shift+Enter` / `↓` al siguiente, `Esc` cierra. En programas a pantalla completa (vim, less) la tecla es del programa |
 | `Ctrl+Shift+F` | Buscar en los archivos de la carpeta. `↑` / `↓` eligen un resultado, `Enter` lo abre, `Esc` vuelve a la terminal |
 | `Ctrl+Shift+B` o el botón de arriba a la izquierda | Mostrar u ocultar el explorador de archivos |
-| `Ctrl+,` o el engranaje de la barra | Abrir los ajustes (`config.toml`; si no existe, se crea con todas las opciones comentadas) |
+| `Ctrl+,` o el engranaje de la barra | Abrir los ajustes. Con el teclado: `↑` / `↓` eligen una opción, `←` / `→` la cambian, `Enter` abre su lista |
 | `↑` / `↓` (caja de entrada) | Abrir el historial (filtrado por lo escrito) y moverse; `Enter` lo pone en la línea |
 | `Tab` / `Shift+Tab` | Aceptar la sugerencia en gris; si no hay, completar la palabra. Con la lista abierta, siguiente / anterior |
 | `→` o `Fin` al final de la línea | Aceptar la sugerencia en gris (igual que `Tab`) |
 | `Esc` | Cerrar la lista; si no hay, borrar la línea |
 
-Configuración: el engranaje de la barra de título (o `Ctrl+,`) abre `config.toml`; ver también [`docs/config.example.toml`](docs/config.example.toml).
+Configuración: el engranaje de la barra de título (o `Ctrl+,`) abre los ajustes, y su botón "Open config.toml", el archivo, donde están también las opciones avanzadas (argumentos del shell, colores sueltos); ver [`docs/config.example.toml`](docs/config.example.toml).
 Modo de dibujo: `[renderer] backend = "cpu" | "gpu"` (ver `docs/ARCHITECTURE.md` para las mediciones). Logs: `RUST_LOG=lytra_term=debug`.
 
 ## Desarrollo

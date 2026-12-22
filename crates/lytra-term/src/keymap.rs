@@ -40,7 +40,7 @@ pub enum Action {
     Find,
     /// Searches the files of the folder, in the sidebar.
     FindInFiles,
-    /// Opens the settings file.
+    /// Opens the settings tab.
     OpenSettings,
     /// Shows or hides the file explorer.
     ToggleSidebar,

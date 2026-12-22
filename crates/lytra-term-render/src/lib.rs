@@ -22,7 +22,7 @@ mod renderer;
 
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
-pub use font::{FontError, FontKind, FontOptions};
+pub use font::{FontError, FontKind, FontOptions, mono_families};
 pub use painter::{Painter, TextStyle};
 pub use renderer::{BackendKind, RenderError, Renderer};
 

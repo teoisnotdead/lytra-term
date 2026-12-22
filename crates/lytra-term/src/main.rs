@@ -27,6 +27,7 @@ mod menu;
 mod panes;
 mod search;
 mod settings;
+mod settings_page;
 mod sidebar;
 mod tabs;
 mod text_field;

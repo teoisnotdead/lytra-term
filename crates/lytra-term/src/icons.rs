@@ -36,7 +36,7 @@ impl Grid {
 }
 
 /// The outline of a rounded box: the box in `color`, its inside in `bg`.
-fn outline(p: &mut Painter<'_>, rect: Rect, radius: f32, stroke: f32, color: Rgb, bg: Rgb) {
+pub fn outline(p: &mut Painter<'_>, rect: Rect, radius: f32, stroke: f32, color: Rgb, bg: Rgb) {
     p.rounded_rect(rect, radius, color, 1.0);
     let inside =
         Rect::new(rect.x + stroke, rect.y + stroke, rect.w - 2.0 * stroke, rect.h - 2.0 * stroke);

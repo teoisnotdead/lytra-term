@@ -42,6 +42,8 @@ serde = { version = "1", features = ["derive"] }
 softbuffer = "0.4"
 thiserror = "2"
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+# Already in toml; used to change a setting and keep the rest of the file.
+toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 unicode-width = "0.2"
 wgpu = "31"
 winit = "0.30"
