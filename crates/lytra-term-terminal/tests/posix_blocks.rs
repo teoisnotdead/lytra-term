@@ -36,12 +36,15 @@ impl Shell {
         Self::start(id, ShellCommand::new(program, Vec::new()).with_integration(), folder)
     }
 
-    /// With `zshrc` as the user's only file.
+    /// With `zshrc` as the user's file.
     fn zsh(id: u64, folder: PathBuf, zshrc: &str) -> Self {
         let program = std::env::var("LYTRA_TERM_TEST_ZSH").unwrap_or("zsh".into());
         let mut shell = ShellCommand::new(program, Vec::new()).with_integration();
         let user = temp_folder(&format!("zdotdir-{id}"));
         std::fs::write(user.join(".zshrc"), zshrc).expect("file");
+        // Ubuntu's own zshrc sets up completion, which stops to ask about the
+        // folders anyone can write to in GitHub's machines.
+        std::fs::write(user.join(".zshenv"), "skip_global_compinit=1\n").expect("file");
         let user = user.to_str().expect("UTF-8 path").replace('\\', "/");
         shell.env.push(("LYTRA_TERM_ZDOTDIR".into(), user));
         Self::start(id, shell, folder)
